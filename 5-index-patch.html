@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ركن المذاكرة</title><style>body{background:#f4efec;font-family:sans-serif;text-align:center;padding-top:30vh;color:#8a5a6a}</style></head>
+<body>...<script>
+/* Timer fix (Dec 6 2026): the focus timer and the pomodoro subtracted one second
+   per setInterval tick, so a tab in the background (Chrome throttles hidden tabs,
+   phones freeze them) lost time. Each tick now subtracts the seconds that really
+   passed, so the count keeps up when she switches to her lecture tab. */
+var SC_TIMER_FIX = [
+  ["      const id2 = window.setInterval(() => setRemaining((r) => Math.max(0, r - 1)), 1e3);", "      let __scLast = Date.now();\n      const id2 = window.setInterval(() => {\n        const __n = Date.now();\n        const __d = Math.round((__n - __scLast) / 1e3);\n        if (__d >= 1) { __scLast = __n; setRemaining((r) => Math.max(0, r - __d)); }\n      }, 250);"],
+  ["      tick.current = window.setInterval(() => {\n        setRemaining((r) => Math.max(0, r - 1));\n      }, 1e3);", "      let __scLast = Date.now();\n      tick.current = window.setInterval(() => {\n        const __n = Date.now();\n        const __d = Math.round((__n - __scLast) / 1e3);\n        if (__d >= 1) { __scLast = __n; setRemaining((r) => Math.max(0, r - __d)); }\n      }, 250);"]
+];
+Promise.all(Array.from({length:12},function(_,i){return fetch('c'+i+'.txt').then(function(r){return r.text()})})).then(function(a){var b=atob(a.join('\n').replace(/\s+/g,''));var u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);var h=new TextDecoder('utf-8').decode(u);var miss=0;SC_TIMER_FIX.forEach(function(p){if(h.indexOf(p[0])===-1){miss++;}else{h=h.split(p[0]).join(p[1]);}});if(miss)console.warn('study corner: timer fix not applied ('+miss+')');document.open();document.write(h);document.close();var x=document.createElement('script');x.src='addon.js?v=1';document.body.appendChild(x);});
+</script></body></html>
