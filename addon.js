@@ -32,7 +32,8 @@
     '.sx2-x:hover{background:#fdf0f4;color:#c23377}' +
     '.sx2-tag{font-size:11px;background:#fdf0f4;color:#d9738f;border-radius:99px;padding:1px 8px;flex:none}' +
     '.sx2-env{background:#fffdfc;border:1px dashed #e58aa5;border-radius:14px;padding:12px;margin-top:10px;text-align:center}' +
-    '.sx2-env p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:26px}';
+    '.sx2-env p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:26px}' +
+    ".sx2-planrow{display:grid;grid-template-columns:44px 96px minmax(0,1fr);gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #f7e8ed}.sx2-planrow:last-of-type{border-bottom:none}.sx2-planrow.is-today{background:#fdf0f4;border-radius:10px;padding-inline:6px}.sx2-planday{font-size:12px;font-weight:600;color:#7a6a70}.sx2-plansel{margin-top:0;padding:6px 8px;font-size:12px;min-height:36px}.sx2-planin{margin-top:0;padding:6px 10px;font-size:13px;min-height:36px}.sx2-habit{border:1px solid #f4dce4;border-radius:14px;padding:10px 12px;margin-top:10px;background:#fffdfc}.sx2-habithead{display:flex;align-items:center;gap:8px}.sx2-habitname{flex:1;min-width:0;font-size:13.5px;font-weight:600;color:#101113;overflow-wrap:anywhere}.sx2-habittarget{font-size:12px;color:#d9738f;font-weight:700;flex:none}.sx2-week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:8px}.sx2-day{border:1px solid #f4dce4;background:#fdf0f4;color:#7a6a70;border-radius:9px;min-height:34px;font:inherit;font-size:12px;cursor:pointer;padding:0}.sx2-day.on{background:#e58aa5;border-color:#e58aa5;color:#ffffff;font-weight:700}.sx2-day.today{outline:2px solid #d9738f;outline-offset:1px}.sx2-gradetop{display:flex;align-items:baseline;gap:10px;margin-top:4px;flex-wrap:wrap}.sx2-bignum{font-size:34px;font-weight:700;color:#d9738f;line-height:1.1}.sx2-num{width:64px;margin-top:0;text-align:center;padding:6px}.sx2-due{margin-top:10px;font-size:13px;color:#7a6a70;text-align:center}.sx2-srsq{background:#fdf0f4;border:1px solid #f4dce4;border-radius:14px;padding:16px;margin-top:10px;text-align:center}.sx2-srsq b{display:block;font-size:17px;line-height:26px;color:#101113}.sx2-srsa{margin-top:10px;font-size:15px;line-height:24px;color:#c23377;font-weight:600}";
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   /* ---------- garden ---------- */
@@ -218,8 +219,201 @@
     render();
   }
 
+
+  /* ---------- weekly plan ---------- */
+  var DAYS = [['sat', 'السبت'], ['sun', 'الأحد'], ['mon', 'الاتنين'], ['tue', 'التلات'], ['wed', 'الأربع'], ['thu', 'الخميس'], ['fri', 'الجمعة']];
+  var DAYL = ['س', 'ح', 'ن', 'ث', 'ر', 'خ', 'ج'];
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function dk(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function todayKey() { return dk(new Date()); }
+  function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return dk(d); }
+  function weekStart() {
+    var n = new Date(); n = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    var back = (n.getDay() + 1) % 7; n.setDate(n.getDate() - back); return n;
+  }
+  function buildWeekPlan(card) {
+    var plan = get('weekplan.v1', {});
+    var body = el('div'); card.appendChild(body);
+    function save() { set('weekplan.v1', plan); }
+    function render() {
+      body.innerHTML = '';
+      var todayIdx = (new Date().getDay() + 1) % 7;
+      DAYS.forEach(function (d, i) {
+        var row = el('div', 'sx2-planrow' + (i === todayIdx ? ' is-today' : ''));
+        row.appendChild(el('span', 'sx2-planday', d[1]));
+        var sel = el('select', 'sx2-in sx2-plansel');
+        var o0 = el('option', null, 'المادة'); o0.value = ''; sel.appendChild(o0);
+        SUBJ.forEach(function (s) { var o = el('option', null, s[1]); o.value = s[0]; sel.appendChild(o); });
+        var cur = plan[d[0]] || {};
+        sel.value = cur.s || '';
+        sel.addEventListener('change', function () { plan[d[0]] = { s: sel.value, t: (plan[d[0]] || {}).t || '' }; save(); });
+        row.appendChild(sel);
+        var inp = el('input', 'sx2-in sx2-planin');
+        inp.placeholder = 'أهم حاجة في اليوم ده'; inp.maxLength = 90; inp.value = cur.t || '';
+        inp.addEventListener('input', function () { plan[d[0]] = { s: (plan[d[0]] || {}).s || '', t: inp.value }; save(); });
+        row.appendChild(inp);
+        body.appendChild(row);
+      });
+      body.appendChild(el('p', 'sx2-small', 'الخطة بتتحفظ لوحدها، واليوم الحالي متعلّم بلون مختلف.'));
+    }
+    render();
+  }
+
+  /* ---------- habits ---------- */
+  function buildHabits(card) {
+    var habits = get('habits.v1', []);
+    var body = el('div'); card.appendChild(body);
+    function save() { set('habits.v1', habits); }
+    function render() {
+      body.innerHTML = '';
+      var ws = weekStart(), keys = [];
+      for (var i = 0; i < 7; i++) { var d = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + i); keys.push(dk(d)); }
+      var tk = todayKey();
+      if (!habits.length) body.appendChild(el('p', 'sx2-small', 'ضيفي عادة عايزة تلتزمي بيها: مراجعة يومية، نوم بدري، ماية، رياضة…'));
+      habits.forEach(function (h) {
+        h.days = h.days || {};
+        var box = el('div', 'sx2-habit');
+        var head = el('div', 'sx2-habithead');
+        var done = keys.filter(function (k) { return h.days[k]; }).length;
+        head.appendChild(el('span', 'sx2-habitname', h.name));
+        head.appendChild(el('span', 'sx2-habittarget', ar(done) + '/' + ar(h.target) + (done >= h.target ? ' ✓' : '')));
+        var x = el('button', 'sx2-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'امسحي العادة');
+        x.addEventListener('click', function () { habits = habits.filter(function (z) { return z.id !== h.id; }); save(); render(); });
+        head.appendChild(x);
+        box.appendChild(head);
+        var grid = el('div', 'sx2-week');
+        keys.forEach(function (k, i2) {
+          var on = !!h.days[k];
+          var b = el('button', 'sx2-day' + (on ? ' on' : '') + (k === tk ? ' today' : ''), DAYL[i2]);
+          b.type = 'button'; b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          b.setAttribute('aria-label', DAYS[i2][1]);
+          b.addEventListener('click', function () { if (h.days[k]) delete h.days[k]; else h.days[k] = true; save(); render(); });
+          grid.appendChild(b);
+        });
+        box.appendChild(grid);
+        body.appendChild(box);
+      });
+      var add = el('div', 'sx2-row');
+      var ni = el('input', 'sx2-in'); ni.placeholder = 'اسم العادة'; ni.maxLength = 40;
+      var ti = el('input', 'sx2-in sx2-num'); ti.type = 'number'; ti.min = '1'; ti.max = '7'; ti.value = '5';
+      ti.setAttribute('aria-label', 'عدد أيام الأسبوع');
+      add.appendChild(ni); add.appendChild(ti);
+      add.appendChild(btn('ضيفي', 'pri', function () {
+        var nm = ni.value.trim(); if (!nm) return;
+        var t = Math.max(1, Math.min(7, Number(ti.value) || 5));
+        habits.push({ id: String(Date.now()), name: nm, target: t, days: {} }); save(); render();
+      }));
+      body.appendChild(add);
+    }
+    render();
+  }
+
+  /* ---------- grades ---------- */
+  function buildGrades(card) {
+    var grades = get('grades.v1', []);
+    var body = el('div'); card.appendChild(body);
+    function save() { set('grades.v1', grades); }
+    function render() {
+      body.innerHTML = '';
+      var tot = 0, mx = 0, best = null;
+      grades.forEach(function (g) {
+        tot += g.score; mx += g.max;
+        var p = g.max ? g.score / g.max : 0;
+        if (!best || p > best.p) best = { p: p, g: g };
+      });
+      var pct = mx ? Math.round(tot / mx * 100) : 0;
+      var top = el('div', 'sx2-gradetop');
+      top.appendChild(el('span', 'sx2-bignum', grades.length ? ar(pct) + '٪' : '—'));
+      top.appendChild(el('span', 'sx2-small', grades.length ? ('المتوسط من ' + ar(grades.length) + ' امتحان' + (best ? ' · أحسن حاجة: ' + best.g.name : '')) : 'لسه مفيش درجات مسجّلة'));
+      body.appendChild(top);
+      if (grades.length) {
+        var ul = el('ul', 'sx2-list');
+        grades.slice().reverse().forEach(function (g) {
+          var li = el('li');
+          li.appendChild(el('span', 'sx2-tag', ar(Math.round(g.score / g.max * 100)) + '٪'));
+          li.appendChild(el('span', 't', g.name + ' · ' + ar(g.score) + '/' + ar(g.max)));
+          var x = el('button', 'sx2-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'امسحي الدرجة');
+          x.addEventListener('click', function () { grades = grades.filter(function (z) { return z.id !== g.id; }); save(); render(); });
+          li.appendChild(x); ul.appendChild(li);
+        });
+        body.appendChild(ul);
+      }
+      var add = el('div', 'sx2-row');
+      var ni = el('input', 'sx2-in'); ni.placeholder = 'اسم الامتحان'; ni.maxLength = 40;
+      var si = el('input', 'sx2-in sx2-num'); si.type = 'number'; si.min = '0'; si.placeholder = 'درجة';
+      var mi = el('input', 'sx2-in sx2-num'); mi.type = 'number'; mi.min = '1'; mi.placeholder = 'من';
+      add.appendChild(ni); add.appendChild(si); add.appendChild(mi);
+      add.appendChild(btn('ضيفي', 'pri', function () {
+        var nm = ni.value.trim(), sc = Number(si.value), mxx = Number(mi.value);
+        if (!nm || !mxx || isNaN(sc)) return;
+        grades.push({ id: String(Date.now()), name: nm, score: Math.max(0, sc), max: mxx });
+        save(); render();
+      }));
+      body.appendChild(add);
+    }
+    render();
+  }
+
+  /* ---------- spaced repetition over the hard words ---------- */
+  var SRS_STEPS = [1, 3, 7, 16, 35, 70];
+  function buildSrs(card) {
+    var body = el('div'); card.appendChild(body);
+    var shown = false, curId = null;
+    function srs() { return get('srs.v1', {}); }
+    function saveSrs(s) { set('srs.v1', s); }
+    function cards() { var c = get('study-cards.v1', []); return Array.isArray(c) ? c : []; }
+    function due(cs, s) { var t = todayKey(); return cs.filter(function (c) { var e = s[c.id]; return !e || !e.due || e.due <= t; }); }
+    function render() {
+      body.innerHTML = '';
+      var cs = cards(), s = srs();
+      if (!cs.length) {
+        body.appendChild(el('p', 'sx2-small', 'لسه مفيش كروت. ضيفي كلماتك الصعبة في قسم «كلمات صعبة» وهتيجي هنا للمراجعة في وقتها.'));
+        return;
+      }
+      var d = due(cs, s);
+      body.appendChild(el('p', 'sx2-small', 'مراجعة متباعدة: الكارت يرجع لك بعد يوم، ٣، ٧، ١٦ يوم… لحد ما يثبت في دماغك.'));
+      var cur = null;
+      if (curId) { for (var i = 0; i < d.length; i++) if (d[i].id === curId) cur = d[i]; }
+      if (!cur) { cur = d[0] || null; curId = cur ? cur.id : null; shown = false; }
+      if (!d.length) {
+        var ok = el('div', 'sx2-srsq');
+        ok.appendChild(el('b', null, 'خلصتي مراجعة النهاردة ✓'));
+        var next = null;
+        cs.forEach(function (c) { var e = s[c.id]; if (e && e.due && (!next || e.due < next)) next = e.due; });
+        ok.appendChild(el('p', 'sx2-small', next ? 'المراجعة الجاية يوم ' + next : ''));
+        body.appendChild(ok);
+        return;
+      }
+      var q = el('div', 'sx2-srsq');
+      q.appendChild(el('span', 'sx2-tag', 'مستحق النهاردة: ' + ar(d.length)));
+      q.appendChild(el('b', null, cur.front));
+      if (shown) q.appendChild(el('div', 'sx2-srsa', cur.back));
+      body.appendChild(q);
+      var r = el('div', 'sx2-row'); r.style.justifyContent = 'center';
+      if (!shown) {
+        r.appendChild(btn('اعرضي الإجابة', 'pri', function () { shown = true; render(); }));
+      } else {
+        r.appendChild(btn('عرفتها ✓', 'pri', function () {
+          var e = s[cur.id] || { box: 0 };
+          var box = Math.min((e.box || 0) + 1, SRS_STEPS.length - 1);
+          s[cur.id] = { box: box, due: addDays(SRS_STEPS[box]) };
+          saveSrs(s); curId = null; shown = false; render();
+        }));
+        r.appendChild(btn('لسه محتاجة أراجع', '', function () {
+          s[cur.id] = { box: 0, due: addDays(1) };
+          saveSrs(s); curId = null; shown = false; render();
+        }));
+      }
+      body.appendChild(r);
+      var total = cs.length, learned = 0;
+      cs.forEach(function (c) { var e = s[c.id]; if (e && e.box >= 2) learned++; });
+      body.appendChild(el('p', 'sx2-small', 'ثبت ' + ar(learned) + ' من ' + ar(total) + ' كارت.'));
+    }
+    render();
+  }
+
   /* ---------- mount ---------- */
-  var ITEMS = [['sx2-garden', 'حديقة المذاكرة'], ['sx2-questions', 'أسئلة المراجعة'], ['sx2-letter', 'رسالة لنفسي']];
+  var ITEMS = [['sx2-garden', 'حديقة المذاكرة'], ['sx2-questions', 'أسئلة المراجعة'], ['sx2-letter', 'رسالة لنفسي'], ['sx2-weekplan', 'خطة الأسبوع'], ['sx2-habits', 'عاداتي'], ['sx2-grades', 'درجاتي'], ['sx2-srs', 'مراجعة الكروت']];
   var gardenBox = null;
   function card(id, title) {
     var s = el('section', 'sc-card'); s.id = id;
@@ -234,7 +428,12 @@
       var c1 = card('sx2-garden', 'حديقة المذاكرة'); c1.classList.add('sc-card-wide'); gardenBox = el('div'); c1.appendChild(gardenBox); renderGarden(gardenBox);
       var c2 = card('sx2-questions', 'أسئلة المراجعة'); buildQuestions(c2);
       var c3 = card('sx2-letter', 'رسالة لنفسي'); buildNotes(c3);
+      var c4 = card('sx2-weekplan', 'خطة الأسبوع'); c4.classList.add('sc-card-wide'); buildWeekPlan(c4);
+      var c5 = card('sx2-habits', 'عاداتي'); c5.classList.add('sc-card-wide'); buildHabits(c5);
+      var c6 = card('sx2-grades', 'درجاتي'); buildGrades(c6);
+      var c7 = card('sx2-srs', 'مراجعة الكروت'); buildSrs(c7);
       wrap.appendChild(c1); wrap.appendChild(c2); wrap.appendChild(c3);
+      wrap.appendChild(c4); wrap.appendChild(c5); wrap.appendChild(c6); wrap.appendChild(c7);
       grid.parentNode.insertBefore(wrap, grid.nextSibling);
     }
     var nav = document.querySelector('.sc-side-nav');
