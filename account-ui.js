@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v16';
+  var BUILD = 'v17';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -221,6 +221,31 @@
     var st = el('p', { class: 'lh-acct-st', text: stTxt, style: 'white-space:pre-line' });
     add(c, st);
     /* كارت اختلاف المفاتيح اتشال مؤقتاً لحد ما نموذج المفتاح الجديد يخلص */
+
+    /* وضع الأمان: نسخة احتياطية من بيانات الجهاز ده، ومفيش أي اتصال بالسيرفر */
+    if (window.LHAcct.safe && window.LHAcct.safe()) {
+      var bc = card();
+      add(bc, eyebrow('نسخة احتياطية'));
+      add(bc, el('h3', { class: 'lh-card-title', text: 'خدي نسخة من بيانات الجهاز ده' }));
+      add(bc, hint('المزامنة متوقفة مؤقتاً وأنا بظبطها، فمفيش أي حاجة بتتكتب على السيرفر. الملف ده فيه كل اللي على الجهاز ده — سيبيه معاك لحد ما نخلّص.'));
+      var bbtn = btn('نزّلي النسخة');
+      var bmsg = el('div', { class: 'lh-acct-msg', style: 'display:none' });
+      bbtn.addEventListener('click', function () {
+        var txt = window.LHAcct.exportPayload();
+        var d = new Date();
+        var name = 'life-dashboard-backup-' + d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + '.json';
+        var blob = new Blob([txt], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+        bmsg.style.display = 'block'; bmsg.className = 'lh-acct-msg ok';
+        bmsg.textContent = 'اتنزلت: ' + name + ' (' + Math.round(txt.length / 1024) + ' كيلو)';
+      });
+      add(bc, bbtn); add(bc, bmsg);
+      add(box, bc);
+      return box;
+    }
 
     var row = el('div', { class: 'lh-acct-row' });
     var now = btn('زامني دلوقتي');

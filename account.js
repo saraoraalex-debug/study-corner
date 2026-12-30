@@ -321,6 +321,8 @@
   }
 
   /* ---------------------------------------------------------------------- sync */
+  /* وضع الأمان: مفيش رفع ولا تنزيل خالص لحد ما يتشال بإيد */
+  var SAFE = true;
   var S = session();
   var busy = false, pending = null, timer = null;
   var sessionPass = ''; /* في الذاكرة بس، بيتفضى مع إغلاق الصفحة */
@@ -342,6 +344,7 @@
   /* الرفع: بنقارن نسخة السيرفر باللي شفناه آخر مرة.
      لو حد تاني كتب، بننزّل وندمج الأول وبعدين نرفع — عشان جهاز ميفرمش شغل التاني. */
   function push() {
+    if (SAFE) return Promise.resolve({ err: 'safe' });
     if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
       return fsGet(metaPath(), s.idToken).then(function (doc) {
@@ -507,6 +510,7 @@
 
   var quiet = false;
   function pull(force) {
+    if (SAFE) return Promise.resolve({ err: 'safe' });
     if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
       return fsGet(metaPath(), s.idToken).then(function (doc) {
@@ -737,6 +741,12 @@
     },
     push: push,
     pull: pull,
+    safe: function () { return SAFE; },
+    exportPayload: function () {
+      var data = collect();
+      var out = { exported: new Date().toISOString(), app: APP, email: (S && S.email) || '', keys: Object.keys(data).length, data: data };
+      return JSON.stringify(out);
+    },
     adoptKey: adoptKey,
     autoHeal: autoHeal,
     keyBad: keyBad,
