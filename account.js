@@ -311,6 +311,8 @@
       return fsGet(metaPath(), s.idToken).then(function (doc) {
         var serverAt = doc ? (fv(doc, 'at') || 0) : 0;
         var last = parseInt(jget(LS_LAST) || '0', 10);
+        /* نفس الحساب بس مفتاح مختلف = النسختين مش هيتقروا. مش بنكتب فوق حاجة مش قادرين نقراها */
+        if (doc && fv(doc, 'salt') && S.salt && fv(doc, 'salt') !== S.salt) { markKey(); return { err: 'key' }; }
         if (doc && serverAt > last) {
           return pullDoc(s, doc, true, true).then(function (r) {
             if (r && r.err === 'key') { markKey(); return { err: 'key' }; }
@@ -433,6 +435,7 @@
     return ensureToken().then(function (s) {
       return fsGet(metaPath(), s.idToken).then(function (doc) {
         if (!doc) return { empty: true };
+        if (fv(doc, 'salt') && S.salt && fv(doc, 'salt') !== S.salt) { markKey(); return { err: 'key' }; }
         return pullDoc(s, doc, force);
       });
     }).catch(function (e) {
