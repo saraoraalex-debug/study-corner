@@ -272,12 +272,13 @@
           return;
         }
         var got = (r.p && r.p.applied) || 0;
-        var up = (r.q && r.q.ok) ? 'وترفع اللي عندك' : '';
+        var up = (r.q && r.q.ok) ? 'واللي عندك اترفع' : '';
         if (got) {
           st.textContent = 'نزّلنا ' + got + ' حاجة من السيرفر ' + up + ' — الصفحة هتتحدّث دلوقتي.';
           setTimeout(function () { location.reload(); }, 900);
         } else {
-          st.textContent = 'تمام، مفيش جديد على السيرفر ' + (up ? up + ' ' : '') + '· آخر مزامنة ' + fmt(window.LHAcct.lastSync());
+          st.textContent = 'تمام، مفيش جديد على السيرفر' + (up ? '، ' + up : '') + ' · آخر مزامنة ' + fmt(window.LHAcct.lastSync());
+          if (window.__lhPaintBar) window.__lhPaintBar();
         }
       });
     });
@@ -415,7 +416,7 @@
     var mail = el('span', { class: 'mail' }, window.LHAcct.email() || '');
     var act = el('span', { class: 'act' }, 'الحساب');
     add(bar, dot); add(bar, txt); add(bar, mail); add(bar, act);
-    var btag = el('span', { class: 'mail', style: 'opacity:.55;font-size:10px' }, 'v9');
+    var btag = el('span', { class: 'mail', style: 'opacity:.55;font-size:10px' }, 'v11');
     add(bar, btag);
     document.body.insertBefore(bar, document.body.firstChild);
     function paint() {
