@@ -5,6 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
+  var BUILD = 'v12';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -416,7 +417,7 @@
     var mail = el('span', { class: 'mail' }, window.LHAcct.email() || '');
     var act = el('span', { class: 'act' }, 'الحساب');
     add(bar, dot); add(bar, txt); add(bar, mail); add(bar, act);
-    var btag = el('span', { class: 'mail', style: 'opacity:.55;font-size:10px' }, 'v11');
+    var btag = el('span', { class: 'mail', style: 'opacity:.55;font-size:10px' }, BUILD);
     add(bar, btag);
     document.body.insertBefore(bar, document.body.firstChild);
     function paint() {
@@ -449,7 +450,7 @@
 
   function footLine() {
     var p = el('p', { class: 'lh-acct-l', style: 'text-align:center;opacity:.7;margin-top:14px;font-size:10.5px;direction:ltr' });
-    p.textContent = location.host + ' · v9';
+    p.textContent = location.host + ' · ' + BUILD;
     return p;
   }
 
