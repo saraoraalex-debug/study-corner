@@ -331,7 +331,7 @@
     if (isObj(loc) && isObj(rem)) {
       var o = {}, k;
       for (k in loc) if (loc.hasOwnProperty(k)) o[k] = loc[k];
-      for (k in rem) if (rem.hasOwnProperty(k)) o[k] = (k in o) ? deepMerge(o[k], rem[k], k) : rem[k];
+      for (k in rem) if (rem.hasOwnProperty(k)) o[k] = (k in o) ? deepMerge(o[k], rem[k], (key ? key + '.' + k : k)) : rem[k];
       return o;
     }
     if (loc === '') return rem;
