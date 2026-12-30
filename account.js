@@ -180,6 +180,13 @@
     return fetch(FS + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + idToken } })
       .then(function (r) { return r.ok || r.status === 404; });
   }
+  /* الوقت المعتمد للمقارنة هو وقت السيرفر نفسه (updateTime)، مش ساعة الجهاز.
+     لو ساعة جهاز مظبوطة غلط، المقارنة بالساعة المحلية بتجمّد المزامنة للأبد. */
+  function stampOf(doc) {
+    if (!doc) return 0;
+    var t = Date.parse(doc.updateTime || '') || 0;
+    return t || (fv(doc, 'at') || 0);
+  }
   function sv(v) { return { stringValue: String(v) }; }
   function iv(v) { return { integerValue: String(v) }; }
   function fv(doc, name) {
@@ -310,7 +317,7 @@
     if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
       return fsGet(metaPath(), s.idToken).then(function (doc) {
-        var serverAt = doc ? (fv(doc, 'at') || 0) : 0;
+        var serverAt = stampOf(doc);
         var last = parseInt(jget(LS_LAST) || '0', 10);
         /* نفس الحساب بس مفتاح مختلف = النسختين مش هيتقروا. مش بنكتب فوق حاجة مش قادرين نقراها */
         if (doc && fv(doc, 'salt') && S.salt && fv(doc, 'salt') !== S.salt) { markKey(); return { err: 'key' }; }
@@ -344,8 +351,8 @@
           salt: sv(S.salt), wrapIv: sv(S.wrap.iv), wrapCt: sv(S.wrap.ct),
           rIv: sv(S.rec ? S.rec.iv : ''), rCt: sv(S.rec ? S.rec.ct : '')
         };
-        return fsPatch(metaPath(), fields, s.idToken, precondition).then(function () {
-          jset(LS_LAST, String(at));
+        return fsPatch(metaPath(), fields, s.idToken, precondition).then(function (res) {
+          jset(LS_LAST, String((res && Date.parse(res.updateTime || '')) || at));
           return pruneChunks(s, n);
         }).then(function () { return { ok: true, at: at }; },
           function (e) {
@@ -420,7 +427,7 @@
   }
 
   function pullDoc(s, doc, force, silent) {
-    var at = fv(doc, 'at') || 0;
+    var at = stampOf(doc);
     var last = parseInt(jget(LS_LAST) || '0', 10);
     if (!force && at <= last) return Promise.resolve({ same: true, at: at });
     var n = fv(doc, 'n') || 1, ivv = fv(doc, 'iv'), jobs = [], i;
