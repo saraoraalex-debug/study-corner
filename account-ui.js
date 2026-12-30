@@ -398,7 +398,13 @@
     ].join('');
     document.head.appendChild(st);
     var bar = el('div', { id: 'lh-syncbar' });
-    bar.addEventListener('click', function () { if (location.hash !== '#sync') location.hash = '#sync'; });
+    bar.addEventListener('click', function () {
+      if (IS_STUDY) {
+        var f = document.getElementById('lhacct-btn');
+        if (f) { f.click(); return; }
+      }
+      if (location.hash !== '#sync') location.hash = '#sync';
+    });
     var dot = el('span', { class: 'dot' });
     var txt = el('span', {});
     var mail = el('span', { class: 'mail' }, window.LHAcct.email() || '');
@@ -472,7 +478,9 @@
       setTimeout(function () {
         mount();
         if (window.LHAcct && window.LHAcct.isOn()) {
+          mountStatusBar();
           window.LHAcct.boot().then(function (r) {
+            if (window.__lhPaintBar) window.__lhPaintBar();
             if (r && r.reload && !sessionStorage.getItem('lh-acct-reloaded')) {
               sessionStorage.setItem('lh-acct-reloaded', '1');
               location.reload();
