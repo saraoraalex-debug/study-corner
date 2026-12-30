@@ -164,8 +164,10 @@
         return r.json();
       });
   }
-  function fsPatch(path, fields, idToken) {
-    return fetch(FS + path, {
+  function fsPatch(path, fields, idToken, precondition) {
+    var url = FS + path;
+    if (precondition) url += '?currentDocument.updateTime=' + encodeURIComponent(precondition);
+    return fetch(url, {
       method: 'PATCH',
       headers: { Authorization: 'Bearer ' + idToken, 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields: fields })
@@ -220,31 +222,67 @@
     if (typeof v === 'object') return !Object.keys(v).length;
     return false;
   }
+  function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  /* دمج عميق: مفيش حاجة بتضيع من أي جهاز.
+     - مصفوفات فيها id: اتحاد بالـ id
+     - مصفوفات قيم: اتحاد
+     - كائنات: دمج مفتاح بمفتاح
+     - قيم مفردة: المحلي بيفضل لو مش فاضي، والبعيد بيملا الفاضي */
+  function deepMerge(loc, rem, key) {
+    if (loc === undefined || loc === null) return rem;
+    if (rem === undefined || rem === null) return loc;
+    if (Array.isArray(loc) && Array.isArray(rem)) {
+      if (!loc.length) return rem;
+      if (!rem.length) return loc;
+      var byId = isObj(loc[0]) && loc[0].id !== undefined;
+      if (byId) {
+        var seen = {}, out = [];
+        loc.forEach(function (x) { if (x && x.id !== undefined && !seen[x.id]) { seen[x.id] = 1; out.push(x); } });
+        rem.forEach(function (x) { if (x && x.id !== undefined && !seen[x.id]) { seen[x.id] = 1; out.push(x); } });
+        return out;
+      }
+      var outp = loc.slice();
+      rem.forEach(function (x) { if (!outp.some(function (y) { return same(y, x); })) outp.push(x); });
+      return outp;
+    }
+    if (isObj(loc) && isObj(rem)) {
+      var o = {}, k;
+      for (k in loc) if (loc.hasOwnProperty(k)) o[k] = loc[k];
+      for (k in rem) if (rem.hasOwnProperty(k)) o[k] = (k in o) ? deepMerge(o[k], rem[k], k) : rem[k];
+      return o;
+    }
+    if (loc === '') return rem;
+    return loc;
+  }
+
   function mergeInto(remote) {
-    var applied = 0, kept = [], conflicts = [];
+    var applied = 0, conflicts = [];
     try { conflicts = JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { conflicts = []; }
     Object.keys(remote).forEach(function (k) {
+      if (k === LS_CONF) return;
       var loc = jget(k);
-      if (empty(loc)) { jset(k, remote[k]); applied++; }
-      else if (loc !== remote[k]) {
-        if (!IS_STUDY && k === 'lh2') {
-          /* دمج على مستوى الحقول للوحة: البعيد بيملا الفاضي بس */
-          try {
-            var L = JSON.parse(loc), R = JSON.parse(remote[k]), changed = false;
-            Object.keys(R).forEach(function (f) {
-              if (f === 'conflicts') return;
-              if (empty(L[f])) { L[f] = R[f]; changed = true; }
-              else if (JSON.stringify(L[f]) !== JSON.stringify(R[f])) conflicts.push({ at: Date.now(), key: f, remote: R[f] });
-            });
-            if (changed) { jset(k, JSON.stringify(L)); applied++; }
-          } catch (e) { conflicts.push({ at: Date.now(), key: k, remote: remote[k] }); }
-        } else {
-          conflicts.push({ at: Date.now(), key: k, remote: remote[k] });
-        }
+      if (loc === null || loc === undefined || loc === '') { jset(k, remote[k]); applied++; return; }
+      if (loc === remote[k]) return;
+      var L, R;
+      try { L = JSON.parse(loc); R = JSON.parse(remote[k]); } catch (e) {
+        conflicts.push({ at: Date.now(), key: k });
+        return;
       }
+      var M = deepMerge(L, R, k);
+      if (!same(M, L)) { jset(k, JSON.stringify(M)); applied++; }
     });
-    try { jset(LS_CONF, JSON.stringify(conflicts.slice(-60))); } catch (e) { }
+    try { jset(LS_CONF, JSON.stringify(conflicts.slice(-40))); } catch (e) { }
     return applied;
+  }
+
+  /* بعد الدمج، التطبيق لازم يشوف البيانات الجديدة */
+  function refreshApp() {
+    try {
+      if (!IS_STUDY && typeof window.__lhReload === 'function') { window.__lhReload(); return; }
+      if (typeof location !== 'undefined' && location.reload) { location.reload(); return; }
+    } catch (e) { }
   }
 
   /* ---------------------------------------------------------------------- sync */
@@ -265,41 +303,23 @@
     });
   }
 
+  /* الرفع: بنقارن نسخة السيرفر باللي شفناه آخر مرة.
+     لو حد تاني كتب، بننزّل وندمج الأول وبعدين نرفع — عشان جهاز ميفرمش شغل التاني. */
   function push() {
     if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
-    var data = collect();
     return ensureToken().then(function (s) {
-      return sealData(S.dek, data).then(function (blob) {
-        var b = blob.ct, n = Math.max(1, Math.ceil(b.length / CHUNK)), jobs = [], i;
-        for (i = 0; i < n; i++) {
-          (function (idx, part) {
-            jobs.push(fsPatch(chunkPath(idx), { b: sv(part) }, s.idToken));
-          })(i, b.slice(i * CHUNK, (i + 1) * CHUNK));
-        }
-        return Promise.all(jobs).then(function () {
-          var fields = {
-            iv: sv(blob.iv), n: iv(n), ver: iv(1),
-            at: iv(Date.now()), size: iv(b.length), app: sv(APP),
-            salt: sv(S.salt), wrapIv: sv(S.wrap.iv), wrapCt: sv(S.wrap.ct),
-            rIv: sv(S.rec ? S.rec.iv : ''), rCt: sv(S.rec ? S.rec.ct : '')
-          };
-          return fsPatch(metaPath(), fields, s.idToken);
-        }).then(function () {
-          /* امسحي القطع الزيادة */
-          return fsGet(metaPath() + '/chunks', s.idToken).catch(function () { return null; });
-        }).then(function (list) {
-          if (!list || !list.documents) return;
-          var extra = list.documents.filter(function (d) {
-            var id = parseInt(String(d.name).split('/').pop(), 10);
-            return id >= n;
+      return fsGet(metaPath(), s.idToken).then(function (doc) {
+        var serverAt = doc ? (fv(doc, 'at') || 0) : 0;
+        var last = parseInt(jget(LS_LAST) || '0', 10);
+        if (doc && serverAt > last) {
+          return pullDoc(s, doc, true, true).then(function (r) {
+            return writeDoc(s, doc && doc.updateTime, 1).then(function (w) {
+              if (r && r.applied > 0) afterMergeRefresh();
+              return w;
+            });
           });
-          return Promise.all(extra.map(function (d) {
-            return fsDelete(String(d.name).replace('https://firestore.googleapis.com/v1/', ''), s.idToken);
-          }));
-        }).then(function () {
-          jset(LS_LAST, String(Date.now()));
-          return { ok: true, at: Date.now() };
-        });
+        }
+        return writeDoc(s, doc && doc.updateTime, 1);
       });
     }).catch(function (e) {
       var m = String(e && e.message || e);
@@ -307,29 +327,99 @@
     });
   }
 
+  function writeDoc(s, precondition, retries) {
+    return sealData(S.dek, collect()).then(function (blob) {
+      var b = blob.ct, n = Math.max(1, Math.ceil(b.length / CHUNK)), jobs = [], i;
+      for (i = 0; i < n; i++) {
+        (function (idx, part) { jobs.push(fsPatch(chunkPath(idx), { b: sv(part) }, s.idToken)); })(i, b.slice(i * CHUNK, (i + 1) * CHUNK));
+      }
+      return Promise.all(jobs).then(function () {
+        var at = Date.now();
+        var fields = {
+          iv: sv(blob.iv), n: iv(n), ver: iv(2), at: iv(at), size: iv(b.length), app: sv(APP),
+          salt: sv(S.salt), wrapIv: sv(S.wrap.iv), wrapCt: sv(S.wrap.ct),
+          rIv: sv(S.rec ? S.rec.iv : ''), rCt: sv(S.rec ? S.rec.ct : '')
+        };
+        return fsPatch(metaPath(), fields, s.idToken, precondition).then(function () {
+          jset(LS_LAST, String(at));
+          return pruneChunks(s, n);
+        }).then(function () { return { ok: true, at: at }; },
+          function (e) {
+            /* حد كتب في نفس اللحظة: ندمج ونجرب تاني مرة واحدة */
+            if (retries > 0 && /409|412|FAILED_PRECONDITION|ABORTED/.test(String(e && e.message))) {
+              return fsGet(metaPath(), s.idToken).then(function (doc) {
+                if (!doc) return { err: 'net' };
+                return pullDoc(s, doc, true, true).then(function () { return writeDoc(s, doc.updateTime, retries - 1); });
+              });
+            }
+            throw e;
+          });
+      });
+    });
+  }
+
+  function afterMergeRefresh() {
+    var a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return;
+    refreshApp();
+  }
+
+  function pruneChunks(s, n) {
+    return fsGet(metaPath() + '/chunks', s.idToken).catch(function () { return null; }).then(function (list) {
+      if (!list || !list.documents) return;
+      var extra = list.documents.filter(function (d) { return parseInt(String(d.name).split('/').pop(), 10) >= n; });
+      return Promise.all(extra.map(function (d) {
+        return fsDelete(String(d.name).replace('https://firestore.googleapis.com/v1/', ''), s.idToken);
+      }));
+    });
+  }
+
+  function pullDoc(s, doc, force, silent) {
+    var at = fv(doc, 'at') || 0;
+    var last = parseInt(jget(LS_LAST) || '0', 10);
+    if (!force && at <= last) return Promise.resolve({ same: true, at: at });
+    var n = fv(doc, 'n') || 1, ivv = fv(doc, 'iv'), jobs = [], i;
+    for (i = 0; i < n; i++) jobs.push(fsGet(chunkPath(i), s.idToken));
+    return Promise.all(jobs).then(function (docs) {
+      var b = docs.map(function (d) { return d ? (fv(d, 'b') || '') : ''; }).join('');
+      return openData(S.dek, { iv: ivv, ct: b }).then(function (remote) {
+        var applied = mergeInto(remote);
+        jset(LS_LAST, String(at));
+        if (applied > 0 && !quiet && !silent) refreshApp();
+        return { applied: applied, at: at };
+      }, function () { return { err: 'key' }; });
+    });
+  }
+
+  var quiet = false;
   function pull(force) {
     if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
       return fsGet(metaPath(), s.idToken).then(function (doc) {
         if (!doc) return { empty: true };
-        var at = fv(doc, 'at') || 0;
-        var last = parseInt(jget(LS_LAST) || '0', 10);
-        if (!force && at <= last) return { same: true, at: at };
-        var n = fv(doc, 'n') || 1, ivv = fv(doc, 'iv'), jobs = [], i;
-        for (i = 0; i < n; i++) jobs.push(fsGet(chunkPath(i), s.idToken));
-        return Promise.all(jobs).then(function (docs) {
-          var b = docs.map(function (d) { return d ? (fv(d, 'b') || '') : ''; }).join('');
-          return openData(S.dek, { iv: ivv, ct: b }).then(function (remote) {
-            var applied = mergeInto(remote);
-            jset(LS_LAST, String(at));
-            return { applied: applied, at: at };
-          }, function () { return { err: 'key' }; });
-        });
+        return pullDoc(s, doc, force);
       });
     }).catch(function (e) {
       var m = String(e && e.message || e);
       return { err: /401|403/.test(m) ? 'auth' : 'net', detail: m };
     });
+  }
+
+  /* كل شوية بنبص: لو جهاز تاني كتب حاجة، بنجيبها ونحدّث الشاشة.
+     مش بنعمل refresh لو فيه خانة بتتكتب، عشان مفيش حاجة تتلخبط وهي بتكتب. */
+  function autoPull() {
+    if (!S || !S.dek) return;
+    if (document.hidden) return;
+    var a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return;
+    pull(false);
+  }
+  function startWatch() {
+    if (!S || !S.dek) return;
+    setInterval(autoPull, 45000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(autoPull, 1200); });
+    window.addEventListener('focus', function () { setTimeout(autoPull, 1200); });
+    window.addEventListener('online', function () { setTimeout(autoPull, 800); });
   }
 
   function schedule() {
@@ -435,6 +525,7 @@
           var saltB = unb64(fv(doc, 'salt') || ''), wrapped = { iv: fv(doc, 'wrapIv'), ct: fv(doc, 'wrapCt') };
           var recW = fv(doc, 'rCt') ? { iv: fv(doc, 'rIv'), ct: fv(doc, 'rCt') } : null;
           function finish(dekRaw, how) {
+            quiet = true;
             S = {
               uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
               exp: Date.now() + 3600000, salt: b64(saltB), dek: dekRaw, wrap: wrapped, rec: recW
@@ -516,10 +607,8 @@
     /* تشغيل تلقائي عند فتح الصفحة */
     boot: function () {
       if (!S || !S.dek) return Promise.resolve({ off: true });
-      return pull().then(function (r) {
-        if (r && r.applied) return { reload: true, applied: r.applied };
-        return r;
-      });
+      startWatch();
+      return pull(true).then(function (r) { return r; });
     }
   };
 })();
