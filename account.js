@@ -292,6 +292,8 @@
       if (isPlainObj(lv) && isPlainObj(rv)) o[k] = mergeItem(lv, rv, key, id);
       else if (Array.isArray(lv) && Array.isArray(rv)) o[k] = deepMerge(lv, rv, key);
       else if (lv === null || lv === undefined || lv === '') o[k] = rv;
+      /* عدّاد بقى صفر عند جهة ومش صفر عند التانية: ناخد اللي فيه رقم (الأرقام مش بتتصفر) */
+      else if (lv === 0 && typeof rv === 'number' && rv !== 0) o[k] = rv;
       else if (rv === null || rv === undefined || rv === '') { /* سيب المليان */ }
       else o[k] = emptier(lv, rv) === lv ? lv : rv;
     }
