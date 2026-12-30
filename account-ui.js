@@ -323,6 +323,11 @@
     return c;
   }
 
+  function onReady(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+    else setTimeout(fn, 0);
+  }
+
   var mounted = null;
   function viewRefresh() {
     if (!mounted || !mounted.parentNode) { location.reload(); return; }
@@ -367,7 +372,7 @@
         ov.classList.add('on');
       });
     }
-    document.addEventListener('DOMContentLoaded', function () {
+    onReady(function () {
       setTimeout(function () {
         mount();
         if (window.LHAcct && window.LHAcct.isOn()) {
@@ -387,7 +392,7 @@
       return v;
     };
     /* مزامنة تلقائية عند الفتح */
-    document.addEventListener('DOMContentLoaded', function () {
+    onReady(function () {
       setTimeout(function () {
         if (!window.LHAcct || !window.LHAcct.isOn()) return;
         window.LHAcct.boot().then(function (r) {
