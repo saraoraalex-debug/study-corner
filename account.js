@@ -24,6 +24,7 @@
   var LS_SESSION = IS_STUDY ? 'sc-acct' : 'lh-acct';
   var LS_LAST = IS_STUDY ? 'sc-acct-last' : 'lh-acct-last';
   var LS_ERR = IS_STUDY ? 'sc-acct-err' : 'lh-acct-err';
+  var LS_DEL = IS_STUDY ? 'sc-acct-del' : 'lh-acct-del';
   var LS_CONF = IS_STUDY ? 'sc:sync-conflicts' : 'lh-conflicts-acct';
   var CHUNK = 620000; /* حجم كل قطعة من الـ base64 */
 
@@ -265,17 +266,59 @@
      - مصفوفات قيم: اتحاد
      - كائنات: دمج مفتاح بمفتاح
      - قيم مفردة: المحلي بيفضل لو مش فاضي، والبعيد بيملا الفاضي */
+  /* دمج الحقول مش العناصر كلها:
+     - عنصر بنفس الـ id بيتدمج حقل بحقل، والفاضي ما بيمسحش المليان (الصور تفضل).
+     - عنصر متمسوح (تومبستون) بيختفي من النسختين.
+     - الترتيب بيفضل زي ما هو، والجديد بيتزق آخر القايمة. */
+  function isPlainObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+  function emptier(a, b) {
+    function score(o) {
+      var n = 0, k;
+      for (k in o) if (o.hasOwnProperty(k)) {
+        var v = o[k];
+        if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) continue;
+        n++;
+      }
+      return n;
+    }
+    return score(a) >= score(b) ? a : b;
+  }
+  function mergeItem(a, b, key, id) {
+    var o = {}, k;
+    for (k in a) if (a.hasOwnProperty(k)) o[k] = a[k];
+    for (k in b) if (b.hasOwnProperty(k)) {
+      if (!(k in o)) { o[k] = b[k]; continue; }
+      var lv = o[k], rv = b[k];
+      if (isPlainObj(lv) && isPlainObj(rv)) o[k] = mergeItem(lv, rv, key, id);
+      else if (Array.isArray(lv) && Array.isArray(rv)) o[k] = deepMerge(lv, rv, key);
+      else if (lv === null || lv === undefined || lv === '') o[k] = rv;
+      else if (rv === null || rv === undefined || rv === '') { /* سيب المليان */ }
+      else o[k] = emptier(lv, rv) === lv ? lv : rv;
+    }
+    return o;
+  }
   function deepMerge(loc, rem, key) {
     if (loc === undefined || loc === null) return rem;
     if (rem === undefined || rem === null) return loc;
     if (Array.isArray(loc) && Array.isArray(rem)) {
       if (!loc.length) return rem;
       if (!rem.length) return loc;
-      var byId = isObj(loc[0]) && loc[0].id !== undefined;
+      var byId = isPlainObj(loc[0]) && loc[0].id !== undefined;
       if (byId) {
-        var seen = {}, out = [];
-        loc.forEach(function (x) { if (x && x.id !== undefined && !seen[x.id]) { seen[x.id] = 1; out.push(x); } });
-        rem.forEach(function (x) { if (x && x.id !== undefined && !seen[x.id]) { seen[x.id] = 1; out.push(x); } });
+        var tomb = (typeof tombs === 'object' && tombs && tombs[key]) ? tombs[key] : {};
+        var rmap = {}, out = [], seen = {};
+        rem.forEach(function (x) { if (isPlainObj(x) && x.id !== undefined) rmap[x.id] = x; });
+        loc.forEach(function (x) {
+          if (!isPlainObj(x) || x.id === undefined) return;
+          if (seen[x.id] || tomb[x.id]) return;
+          seen[x.id] = 1;
+          out.push(rmap[x.id] ? mergeItem(x, rmap[x.id], key, x.id) : x);
+        });
+        rem.forEach(function (x) {
+          if (!isPlainObj(x) || x.id === undefined) return;
+          if (seen[x.id] || tomb[x.id]) return;
+          seen[x.id] = 1; out.push(x);
+        });
         return out;
       }
       var outp = loc.slice();
@@ -289,14 +332,17 @@
       return o;
     }
     if (loc === '') return rem;
+    if (rem === '' || rem === null) return loc;
     return loc;
   }
 
+  var tombs = {};
   function mergeInto(remote) {
     var applied = 0, conflicts = [];
     try { conflicts = JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { conflicts = []; }
+    try { tombs = JSON.parse((remote && remote[LS_DEL]) || '{}') || {}; } catch (e) { tombs = {}; }
     Object.keys(remote).forEach(function (k) {
-      if (k === LS_CONF) return;
+      if (k === LS_CONF || k === LS_DEL) return;
       var loc = jget(k);
       if (loc === null || loc === undefined || loc === '') { jset(k, remote[k]); applied++; return; }
       if (loc === remote[k]) return;
@@ -742,6 +788,8 @@
     push: push,
     pull: pull,
     safe: function () { return SAFE; },
+    _merge: function (loc, rem, key) { tombs = {}; return deepMerge(loc, rem, key || 'k'); },
+    _mergeTomb: function (loc, rem, key, t) { tombs = t || {}; return deepMerge(loc, rem, key || 'k'); },
     exportPayload: function () {
       var data = collect();
       var out = { exported: new Date().toISOString(), app: APP, email: (S && S.email) || '', keys: Object.keys(data).length, data: data };
