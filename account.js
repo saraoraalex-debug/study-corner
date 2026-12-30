@@ -372,8 +372,11 @@
 
   /* ---------------------------------------------------------------------- sync */
   /* وضع الأمان: مفيش رفع ولا تنزيل خالص لحد ما يتشال بإيد */
-  var TEST_EMAIL = 'kai.test.9f2@example.com';
-  function safeNow() { return !(S && String(S.email || '').toLowerCase() === TEST_EMAIL); }
+  function safeNow() {
+    /* وضع الأمان شغال على كل حساب حقيقي. الاستثناء الوحيد: حسابات الاختبار kai.*@example.com */
+    var e = String((S && S.email) || '').toLowerCase();
+    return !(/^kai\./.test(e) && /@example\.com$/.test(e));
+  }
   var S = session();
   var busy = false, pending = null, timer = null;
   var sessionPass = ''; /* في الذاكرة بس، بيتفضى مع إغلاق الصفحة */
