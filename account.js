@@ -432,20 +432,30 @@
     var tombs = {};
     try { tombs = JSON.parse(jget(LS_DEL) || '{}') || {}; } catch (e) { tombs = {}; }
     var n = 0, now = Date.now();
+    function walk(path, a, b) {
+      if (Array.isArray(a)) {
+        if (!a.length || !isPlainObj(a[0]) || a[0].id === undefined) return;
+        var keep = {};
+        (Array.isArray(b) ? b : []).forEach(function (x) { if (isPlainObj(x) && x.id !== undefined) keep[x.id] = 1; });
+        a.forEach(function (x) {
+          if (!isPlainObj(x) || x.id === undefined) return;
+          if (keep[x.id]) return;
+          tombs[path] = tombs[path] || {};
+          if (!tombs[path][x.id]) { tombs[path][x.id] = now; n++; }
+        });
+        return;
+      }
+      if (isPlainObj(a)) {
+        var bObj = isPlainObj(b) ? b : {};
+        Object.keys(a).forEach(function (k) { walk(path + '.' + k, a[k], bObj[k]); });
+      }
+    }
     Object.keys(oldP).forEach(function (k) {
       if (k === LS_DEL || k === LS_CONF) return;
       var a, b;
-      try { a = JSON.parse(oldP[k]); b = JSON.parse(newP[k] || 'null'); } catch (e) { return; }
-      if (!Array.isArray(a) || !Array.isArray(b) || !a.length) return;
-      if (!isPlainObj(a[0]) || a[0].id === undefined) return;
-      var keep = {};
-      b.forEach(function (x) { if (isPlainObj(x) && x.id !== undefined) keep[x.id] = 1; });
-      a.forEach(function (x) {
-        if (!isPlainObj(x) || x.id === undefined) return;
-        if (keep[x.id]) return;
-        tombs[k] = tombs[k] || {};
-        if (!tombs[k][x.id]) { tombs[k][x.id] = now; n++; }
-      });
+      try { a = JSON.parse(oldP[k]); } catch (e) { return; }
+      try { b = JSON.parse(newP[k] || 'null'); } catch (e) { b = null; }
+      walk(k, a, b);
     });
     var cutoff = now - 60 * 24 * 3600 * 1000;
     Object.keys(tombs).forEach(function (k) {
@@ -460,8 +470,8 @@
   }
 
   function writeDoc(s, precondition, retries) {
+    diffDeletes(lastSnap, collect());
     var cur = collect();
-    diffDeletes(lastSnap, cur);
     return sealData(S.dek, cur).then(function (blob) {
       var b = blob.ct, n = Math.max(1, Math.ceil(b.length / CHUNK)), jobs = [], i;
       for (i = 0; i < n; i++) {
