@@ -204,6 +204,38 @@
     var last = window.LHAcct.lastSync();
     var st = el('p', { class: 'lh-acct-st', text: last ? 'آخر مزامنة: ' + fmt(last) : 'متوصلة، ولسه ما زامنتش.' });
     add(c, st);
+    /* لو الجهاز ده مش قادر يفتح نسخة السيرفر: نقولها بالعربي ونعطيها زرار واحد */
+    if (window.LHAcct.keyBad && window.LHAcct.keyBad()) {
+      var kc = card();
+      add(kc, eyebrow('المزامنة'));
+      add(kc, el('h3', { class: 'lh-card-title', text: 'الجهاز ده مش شايف نسخة السيرفر' }));
+      add(kc, hint('حصل إن الجهازين عملوا مفتاحين مختلفين في الأول، فكل واحد كان بيحفظ في حاله. اكتبي كلمة السر مرة واحدة هنا، وهناخد نسخة السيرفر ونضم كل حاجة عليها.'));
+      var kp = el('input', { class: 'lh-acct-in', type: 'password', placeholder: 'كلمة السر', dir: 'ltr', autocomplete: 'current-password' });
+      add(kc, kp);
+      var kbtn = btn('وحّدي النسخة');
+      var kmsg = el('div', { class: 'lh-acct-msg', style: 'display:none' });
+      kbtn.addEventListener('click', function () {
+        kbtn.disabled = true; kbtn.textContent = 'بيوحّد…';
+        window.LHAcct.adoptKey(String(kp.value || '')).then(function (r) {
+          kbtn.disabled = false; kbtn.textContent = 'وحّدي النسخة';
+          kmsg.style.display = 'block';
+          if (r && r.ok) {
+            kmsg.className = 'lh-acct-msg ok';
+            kmsg.textContent = 'اتوحّدت ✓ ' + (r.applied ? ('وصل ' + r.applied + ' حاجة من السيرفر. ') : '') + 'هتحدّث الصفحة دلوقتي.';
+            setTimeout(function () { location.reload(); }, 1200);
+          } else {
+            kmsg.className = 'lh-acct-msg err';
+            kmsg.textContent = r && r.err === 'badpass' ? 'كلمة السر مش صح.' : (MSG[(r && r.err) || 'net'] || MSG.net);
+          }
+        });
+      });
+      var krow = el('div', { class: 'lh-acct-row' });
+      add(krow, kbtn);
+      add(kc, krow);
+      add(kc, kmsg);
+      add(box, kc);
+    }
+
     var row = el('div', { class: 'lh-acct-row' });
     var now = btn('زامني دلوقتي');
     now.addEventListener('click', function () {
@@ -212,6 +244,7 @@
         return window.LHAcct.push().then(function (q) { return { p: p, q: q }; });
       }).then(function (r) {
         now.disabled = false; now.textContent = 'زامني دلوقتي';
+        if (r.q && r.q.err === 'key') { st.textContent = 'مش قادرة أفتح نسخة السيرفر من الجهاز ده — استخدمي «وحّدي النسخة» تحت.'; viewRefresh(); return; }
         if (r.q && r.q.err) { st.textContent = MSG[r.q.err] || MSG.net; return; }
         st.textContent = 'آخر مزامنة: ' + fmt(window.LHAcct.lastSync());
         if (r.p && r.p.applied) { location.reload(); }

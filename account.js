@@ -313,6 +313,7 @@
         var last = parseInt(jget(LS_LAST) || '0', 10);
         if (doc && serverAt > last) {
           return pullDoc(s, doc, true, true).then(function (r) {
+            if (r && r.err === 'key') { markKey(); return { err: 'key' }; }
             return writeDoc(s, doc && doc.updateTime, 1).then(function (w) {
               if (r && r.applied > 0) afterMergeRefresh();
               return w;
@@ -358,6 +359,41 @@
     });
   }
 
+  var LS_KEYBAD = IS_STUDY ? 'sc-acct-keybad' : 'lh-acct-keybad';
+  function markKey() { jset(LS_KEYBAD, '1'); }
+  function clearKey() { jdel(LS_KEYBAD); }
+  function keyBad() { return jget(LS_KEYBAD) === '1'; }
+
+  /* الجهاز ده عنده مفتاح مختلف عن اللي على السيرفر (حصل لما اتنين دخلوا في نفس الوقت
+     وأول واحد فيهم عمل مفتاح لوحده). بناخد مفتاح السيرفر بكلمة السر — مرة واحدة بس. */
+  function adoptKey(password) {
+    if (!S) return Promise.resolve({ err: 'nosession' });
+    return ensureToken().then(function (s) {
+      return fsGet(metaPath(), s.idToken).then(function (doc) {
+        if (!doc) return { err: 'empty' };
+        var saltB;
+        try { saltB = unb64(fv(doc, 'salt') || ''); } catch (e) { return { err: 'bad' }; }
+        var wrapped = { iv: fv(doc, 'wrapIv'), ct: fv(doc, 'wrapCt') };
+        return unwrapKey(wrapped, String(password || ''), saltB).then(function (dekRaw) {
+          S.dek = dekRaw;
+          S.salt = b64(saltB);
+          S.wrap = wrapped;
+          if (fv(doc, 'rCt')) S.rec = { iv: fv(doc, 'rIv'), ct: fv(doc, 'rCt') };
+          setSession(S);
+          clearKey();
+          return pullDoc(s, doc, true, true).then(function (r) {
+            return push().then(function (w) {
+              return { ok: true, applied: (r && r.applied) || 0, pushed: !!(w && w.ok) };
+            });
+          });
+        }, function () { return { err: 'badpass' }; });
+      });
+    }).catch(function (e) {
+      var m = String(e && e.message || e);
+      return { err: /401|403/.test(m) ? 'auth' : 'net' };
+    });
+  }
+
   function afterMergeRefresh() {
     var a = document.activeElement;
     if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return;
@@ -387,7 +423,7 @@
         jset(LS_LAST, String(at));
         if (applied > 0 && !quiet && !silent) refreshApp();
         return { applied: applied, at: at };
-      }, function () { return { err: 'key' }; });
+      }, function () { markKey(); return { err: 'key' }; });
     });
   }
 
@@ -599,6 +635,9 @@
     },
     push: push,
     pull: pull,
+    adoptKey: adoptKey,
+    keyBad: keyBad,
+    clearKey: clearKey,
     schedule: schedule,
     hasLocal: hasLocal,
     lastSync: function () { return parseInt(jget(LS_LAST) || '0', 10); },
@@ -608,7 +647,7 @@
     boot: function () {
       if (!S || !S.dek) return Promise.resolve({ off: true });
       startWatch();
-      return pull(true).then(function (r) { return r; });
+      return pull(true).then(function (r) { if (r && !r.err) clearKey(); return r; });
     }
   };
 })();
