@@ -102,12 +102,15 @@
     }
     return s;
   }
+  var persistOk = true;
   function setSession(s) {
-    if (!s) { jdel(LS_SESSION); return; }
+    if (!s) { jdel(LS_SESSION); return true; }
     var copy = {}, k;
     for (k in s) if (s.hasOwnProperty(k)) copy[k] = s[k];
     if (s.dek) copy.dek = b64(s.dek);
-    jset(LS_SESSION, JSON.stringify(copy));
+    try { localStorage.setItem(LS_SESSION, JSON.stringify(copy)); persistOk = true; }
+    catch (e) { persistOk = false; }
+    return persistOk;
   }
 
   /* ------------------------------------------------------------------- firebase */
@@ -400,11 +403,11 @@
           S.salt = b64(saltB);
           S.wrap = wrapped;
           if (fv(doc, 'rCt')) S.rec = { iv: fv(doc, 'rIv'), ct: fv(doc, 'rCt') };
-          setSession(S);
+          var saved = setSession(S);
           clearKey();
           return pullDoc(s, doc, true, true).then(function (r) {
             return push().then(function (w) {
-              return { ok: true, applied: (r && r.applied) || 0, pushed: !!(w && w.ok) };
+              return { ok: true, applied: (r && r.applied) || 0, pushed: !!(w && w.ok), saved: saved };
             });
           });
         }, function () { return { err: 'badpass' }; });
@@ -673,6 +676,7 @@
       var p = String(v).split('|');
       return { code: p[0], at: parseInt(p[1] || '0', 10) };
     },
+    persistOk: function () { return persistOk; },
     sessionOk: function () { try { var j = jget(LS_SESSION); if (!j) return false; var o = JSON.parse(j); return !!(o && o.dek && o.salt && o.email); } catch (e) { return false; } },
     conflicts: function () { try { return JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { return []; } },
     clearConflicts: function () { jdel(LS_CONF); },

@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v13';
+  var BUILD = 'v14';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -230,23 +230,47 @@
       add(kc, kp);
       var kbtn = btn('وحّدي النسخة');
       var kmsg = el('div', { class: 'lh-acct-msg', style: 'display:none' });
-      kbtn.addEventListener('click', function () {
-        kbtn.disabled = true; kbtn.textContent = 'بيوحّد…';
-        window.LHAcct.adoptKey(String(kp.value || '')).then(function (r) {
-          kbtn.disabled = false; kbtn.textContent = 'وحّدي النسخة';
-          kmsg.style.display = 'block';
+      var typed = '';
+      var retry = btn('جرّبي تاني بنفس الكلمة');
+      retry.style.display = 'none';
+      function run() {
+        kbtn.disabled = true; kp.disabled = true;
+        kbtn.textContent = 'بنجيب بياناتك…';
+        retry.style.display = 'none';
+        kmsg.style.display = 'block'; kmsg.className = 'lh-acct-msg warn';
+        kmsg.textContent = 'بندوّر على نسخة السيرفر ونفكها. لو النت بطيء ممكن تاخد نص دقيقة — سيبها لحد ما تخلص.';
+        window.LHAcct.adoptKey(typed).then(function (r) {
+          kbtn.disabled = false; kp.disabled = false; kbtn.textContent = 'وحّدي النسخة';
           if (r && r.ok) {
             kmsg.className = 'lh-acct-msg ok';
-            kmsg.textContent = 'اتوحّدت ✓ ' + (r.applied ? ('وصل ' + r.applied + ' حاجة من السيرفر. ') : '') + 'هتحدّث الصفحة دلوقتي.';
-            setTimeout(function () { location.reload(); }, 1200);
+            kmsg.textContent = 'اتوحّدت ✓ ' + (r.applied ? ('وصل ' + r.applied + ' حاجة من السيرفر. ') : '') +
+              (r.saved === false ? 'بس المتصفح مش قادر يحفظ الجلسة (مساحة ممتلئة أو تصفح خاص) — هتفضل شغالة لحد ما تقفلي الصفحة.' : 'هتحدّث الصفحة دلوقتي.');
+            setTimeout(function () { location.reload(); }, 1400);
+            return;
+          }
+          kmsg.className = 'lh-acct-msg err';
+          if (r && r.err === 'badpass') {
+            kmsg.textContent = 'كلمة السر دي بتفتح الحساب، بس مش هي اللي اتقفل بيها مفتاح التشفير على السيرفر — ده بيحصل لو كلمة السر اتغيرت من جهاز تاني. مش هطلبها منك تاني في الفاضي: يا إما كود الاستعادة اللي حفظتيه، يا إما «جرّبي كلمة سر تانية».';
+            retry.style.display = 'inline-block';
+          } else if (r && (r.err === 'net' || r.err === 'auth')) {
+            kmsg.textContent = (r.err === 'auth' ? 'الجلسة انتهت على الجهاز ده. ' : 'مش قادرة أوصل للسيرفر. ') + 'الكلمة محفوظة عندي في الصفحة — دوسي «جرّبي تاني بنفس الكلمة» ومش هتكتبيها تاني.';
+            retry.style.display = 'inline-block';
           } else {
-            kmsg.className = 'lh-acct-msg err';
-            kmsg.textContent = r && r.err === 'badpass' ? 'كلمة السر مش صح.' : (MSG[(r && r.err) || 'net'] || MSG.net);
+            kmsg.textContent = MSG[(r && r.err) || 'net'] || MSG.net;
+            retry.style.display = 'inline-block';
           }
         });
+      }
+      kbtn.addEventListener('click', function () {
+        var v = String(kp.value || '').trim();
+        if (v) typed = v;
+        if (!typed) { kmsg.style.display = 'block'; kmsg.className = 'lh-acct-msg err'; kmsg.textContent = 'اكتبي كلمة السر الأول.'; return; }
+        run();
       });
+      retry.addEventListener('click', function () { if (typed) run(); });
       var krow = el('div', { class: 'lh-acct-row' });
       add(krow, kbtn);
+      add(krow, retry);
       add(kc, krow);
       add(kc, kmsg);
       add(box, kc);
