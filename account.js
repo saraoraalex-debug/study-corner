@@ -1,0 +1,525 @@
+/* ============================================================================
+   account.js — حساب واحد لدخول لوحة الحياة وركن المذاكرة
+   ----------------------------------------------------------------------------
+   • تسجيل دخول بإيميل وكلمة سر (Firebase Auth، REST مباشرة بدون SDK).
+   • البيانات بتتشفر في المتصفح قبل ما تطلع: مفتاح بيانات عشوائي (DEK) بيشفّر كل
+     حاجة بـ AES-GCM، والمفتاح ده ملفوف مرتين: مرة بكلمة السر (PBKDF2) ومرة
+     بكود استعادة. السيرفر بيشوف ciphertext + salt + المفتاح الملفوف وبس.
+   • التخزين: Firestore، مستند meta لكل تطبيق + chunks (حد المستند 1MB).
+   • ما فيش توكن GitHub وما فيش عبارة سرية.
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var CFG = window.LH_ACCOUNT_CFG || {};
+  var APP = CFG.app || 'dashboard';            /* 'dashboard' | 'study' */
+  var PREFIX = APP === 'study' ? 'sc:' : 'lh'; /* أي مفاتيح localStorage تتحفظ */
+  var IS_STUDY = APP === 'study';
+  var FB = CFG.firebase || {
+    apiKey: 'AIzaSyBboZIXpKgP3Hz1N_qUHOvEFwqdQfbi_Rw',
+    authDomain: 'sara-life-10a09.firebaseapp.com',
+    projectId: 'sara-life-10a09',
+    appId: '1:1004205641147:web:85944f242149bc8073c89e'
+  };
+  var LS_SESSION = IS_STUDY ? 'sc-acct' : 'lh-acct';
+  var LS_LAST = IS_STUDY ? 'sc-acct-last' : 'lh-acct-last';
+  var LS_CONF = IS_STUDY ? 'sc:sync-conflicts' : 'lh-conflicts-acct';
+  var CHUNK = 620000; /* حجم كل قطعة من الـ base64 */
+
+  /* ---------------------------------------------------------------- utilities */
+  function b64(buf) {
+    var a = new Uint8Array(buf), s = '', i;
+    for (i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function unb64(s) {
+    var bin = atob(s), a = new Uint8Array(bin.length), i;
+    for (i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }
+  function enc(s) { return new TextEncoder().encode(s); }
+  function dec(b) { return new TextDecoder().decode(b); }
+  function rand(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  function jget(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function jset(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+  function jdel(k) { try { localStorage.removeItem(k); } catch (e) { } }
+
+  /* ------------------------------------------------------------- crypto core */
+  var ITER = 310000;
+  function kek(password, salt) {
+    return crypto.subtle.importKey('raw', enc(password), 'PBKDF2', false, ['deriveKey'])
+      .then(function (base) {
+        return crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: salt, iterations: ITER, hash: 'SHA-256' },
+          base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      });
+  }
+  function wrapKey(dekRaw, password, salt) {
+    return kek(password, salt).then(function (k) {
+      var iv = rand(12);
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, dekRaw).then(function (ct) {
+        return { iv: b64(iv), ct: b64(ct) };
+      });
+    });
+  }
+  function unwrapKey(wrapped, password, salt) {
+    return kek(password, salt).then(function (k) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(wrapped.iv) }, k, unb64(wrapped.ct));
+    });
+  }
+  function importDek(dekRaw) {
+    return crypto.subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+  function sealData(dekRaw, obj) {
+    return importDek(dekRaw).then(function (k) {
+      var iv = rand(12);
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, enc(JSON.stringify(obj))).then(function (ct) {
+        return { iv: b64(iv), ct: b64(ct) };
+      });
+    });
+  }
+  function openData(dekRaw, blob) {
+    return importDek(dekRaw).then(function (k) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, k, unb64(blob.ct));
+    }).then(function (pt) { return JSON.parse(dec(pt)); });
+  }
+  function recoveryCode() {
+    var abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', out = [], raw = rand(20), i;
+    for (i = 0; i < 20; i++) out.push(abc[raw[i] % abc.length]);
+    return out.join('').replace(/(.{5})/g, '$1 ').trim();
+  }
+  function normRecovery(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+  /* ------------------------------------------------------------------ session */
+  function session() {
+    var s = null;
+    try { s = JSON.parse(jget(LS_SESSION) || 'null'); } catch (e) { return null; }
+    if (s && s.dek && !(s.dek instanceof Uint8Array)) {
+      /* المفتاح بيتحفظ في المتصفح كـ base64، وبيرجع Uint8Array عند القراءة */
+      try { s.dek = unb64(s.dek); } catch (e) { s.dek = null; }
+      if (s.dek && !s.dek.length) s.dek = null;
+    }
+    return s;
+  }
+  function setSession(s) {
+    if (!s) { jdel(LS_SESSION); return; }
+    var copy = {}, k;
+    for (k in s) if (s.hasOwnProperty(k)) copy[k] = s[k];
+    if (s.dek) copy.dek = b64(s.dek);
+    jset(LS_SESSION, JSON.stringify(copy));
+  }
+
+  /* ------------------------------------------------------------------- firebase */
+  function api(path) { return 'https://identitytoolkit.googleapis.com/v1/' + path + '?key=' + FB.apiKey; }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); });
+  }
+  function authError(j) {
+    var m = (j && j.error && j.error.message) || 'NET';
+    if (/EMAIL_EXISTS/.test(m)) return 'exists';
+    if (/EMAIL_NOT_FOUND/.test(m)) return 'nouser';
+    if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|MISSING_PASSWORD/.test(m)) return 'badpass';
+    if (/WEAK_PASSWORD/.test(m)) return 'weak';
+    if (/INVALID_EMAIL/.test(m)) return 'bademail';
+    if (/TOO_MANY_ATTEMPTS|QUOTA/.test(m)) return 'toomany';
+    if (/OPERATION_NOT_ALLOWED/.test(m)) return 'disabled';
+    return 'net';
+  }
+  function signUp(email, password) {
+    return post(api('accounts:signUp'), { email: email, password: password, returnSecureToken: true })
+      .then(function (r) { return r.ok ? { ok: true, d: r.json } : { err: authError(r.json) }; });
+  }
+  function signIn(email, password) {
+    return post(api('accounts:signInWithPassword'), { email: email, password: password, returnSecureToken: true })
+      .then(function (r) { return r.ok ? { ok: true, d: r.json } : { err: authError(r.json) }; });
+  }
+  function refreshToken(rt) {
+    return post('https://securetoken.googleapis.com/v1/token?key=' + FB.apiKey,
+      { grant_type: 'refresh_token', refresh_token: rt })
+      .then(function (r) {
+        if (!r.ok) return null;
+        return { idToken: r.json.id_token, refreshToken: r.json.refresh_token, exp: Date.now() + (parseInt(r.json.expires_in, 10) || 3600) * 1000 };
+      });
+  }
+  function changePassword(idToken, newPass) {
+    return post(api('accounts:update'), { idToken: idToken, password: newPass, returnSecureToken: true })
+      .then(function (r) { return r.ok ? { ok: true, d: r.json } : { err: authError(r.json) }; });
+  }
+  function resetEmail(email) {
+    return post(api('accounts:sendOobCode'), { requestType: 'PASSWORD_RESET', email: email })
+      .then(function (r) { return r.ok ? { ok: true } : { err: authError(r.json) }; });
+  }
+  function deleteAccount(idToken) {
+    return post(api('accounts:delete'), { idToken: idToken }).then(function (r) { return { ok: r.ok }; });
+  }
+
+  /* ------------------------------------------------------------------ firestore */
+  var FS = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId + '/databases/(default)/documents/';
+  function fsGet(path, idToken) {
+    return fetch(FS + path, { headers: { Authorization: 'Bearer ' + idToken }, cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 404) return null;
+        if (!r.ok) return r.text().then(function (t) { throw new Error('fs ' + r.status + ' ' + t.slice(0, 120)); });
+        return r.json();
+      });
+  }
+  function fsPatch(path, fields, idToken) {
+    return fetch(FS + path, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + idToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: fields })
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error('fs ' + r.status + ' ' + t.slice(0, 160)); });
+      return r.json();
+    });
+  }
+  function fsDelete(path, idToken) {
+    return fetch(FS + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + idToken } })
+      .then(function (r) { return r.ok || r.status === 404; });
+  }
+  function sv(v) { return { stringValue: String(v) }; }
+  function iv(v) { return { integerValue: String(v) }; }
+  function fv(doc, name) {
+    var f = doc && doc.fields && doc.fields[name];
+    if (!f) return null;
+    return f.stringValue != null ? f.stringValue : (f.integerValue != null ? parseInt(f.integerValue, 10) : null);
+  }
+
+  /* --------------------------------------------------------------------- keys */
+  function collect() {
+    var out = {}, i, k;
+    try {
+      var keys = Object.keys(localStorage);
+      for (i = 0; i < keys.length; i++) {
+        k = keys[i];
+        if (k === LS_SESSION || k === LS_LAST || k === LS_CONF) continue;
+        if (k === 'lh-token' || k === 'lh-pass' || k === 'lh-syncbad') continue;
+        if (k === 'lh_gemini_key') continue; /* مفتاح API مش بيتزامن */
+        if (IS_STUDY) { if (k.indexOf('sc:') !== 0 || k === LS_CONF) continue; }
+        else { if (k.indexOf('lh') !== 0) continue; }
+        out[k] = localStorage.getItem(k);
+      }
+    } catch (e) { }
+    return out;
+  }
+  function hasLocal() {
+    var c = collect();
+    if (IS_STUDY) return Object.keys(c).length > 0;
+    var raw = c['lh2'];
+    if (!raw) return false;
+    try { var o = JSON.parse(raw); return !!(o && o.days && Object.keys(o.days).length); } catch (e) { return false; }
+  }
+  function empty(v) {
+    if (v === undefined || v === null) return true;
+    if (typeof v === 'string') {
+      if (!v.trim()) return true;
+      try { return empty(JSON.parse(v)); } catch (e) { return false; }
+    }
+    if (Array.isArray(v)) return !v.length;
+    if (typeof v === 'object') return !Object.keys(v).length;
+    return false;
+  }
+  function mergeInto(remote) {
+    var applied = 0, kept = [], conflicts = [];
+    try { conflicts = JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { conflicts = []; }
+    Object.keys(remote).forEach(function (k) {
+      var loc = jget(k);
+      if (empty(loc)) { jset(k, remote[k]); applied++; }
+      else if (loc !== remote[k]) {
+        if (!IS_STUDY && k === 'lh2') {
+          /* دمج على مستوى الحقول للوحة: البعيد بيملا الفاضي بس */
+          try {
+            var L = JSON.parse(loc), R = JSON.parse(remote[k]), changed = false;
+            Object.keys(R).forEach(function (f) {
+              if (f === 'conflicts') return;
+              if (empty(L[f])) { L[f] = R[f]; changed = true; }
+              else if (JSON.stringify(L[f]) !== JSON.stringify(R[f])) conflicts.push({ at: Date.now(), key: f, remote: R[f] });
+            });
+            if (changed) { jset(k, JSON.stringify(L)); applied++; }
+          } catch (e) { conflicts.push({ at: Date.now(), key: k, remote: remote[k] }); }
+        } else {
+          conflicts.push({ at: Date.now(), key: k, remote: remote[k] });
+        }
+      }
+    });
+    try { jset(LS_CONF, JSON.stringify(conflicts.slice(-60))); } catch (e) { }
+    return applied;
+  }
+
+  /* ---------------------------------------------------------------------- sync */
+  var S = session();
+  var busy = false, pending = null, timer = null;
+
+  function metaPath() { return 'u/' + S.uid + '/apps/' + APP; }
+  function chunkPath(i) { return metaPath() + '/chunks/' + i; }
+
+  function ensureToken() {
+    if (!S) return Promise.reject(new Error('nosession'));
+    if (S.exp && S.exp - Date.now() > 120000) return Promise.resolve(S);
+    return refreshToken(S.refreshToken).then(function (t) {
+      if (!t) { setSession(null); S = null; throw new Error('expired'); }
+      S.idToken = t.idToken; S.refreshToken = t.refreshToken; S.exp = t.exp;
+      setSession(S);
+      return S;
+    });
+  }
+
+  function push() {
+    if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
+    var data = collect();
+    return ensureToken().then(function (s) {
+      return sealData(S.dek, data).then(function (blob) {
+        var b = blob.ct, n = Math.max(1, Math.ceil(b.length / CHUNK)), jobs = [], i;
+        for (i = 0; i < n; i++) {
+          (function (idx, part) {
+            jobs.push(fsPatch(chunkPath(idx), { b: sv(part) }, s.idToken));
+          })(i, b.slice(i * CHUNK, (i + 1) * CHUNK));
+        }
+        return Promise.all(jobs).then(function () {
+          var fields = {
+            iv: sv(blob.iv), n: iv(n), ver: iv(1),
+            at: iv(Date.now()), size: iv(b.length), app: sv(APP),
+            salt: sv(S.salt), wrapIv: sv(S.wrap.iv), wrapCt: sv(S.wrap.ct),
+            rIv: sv(S.rec ? S.rec.iv : ''), rCt: sv(S.rec ? S.rec.ct : '')
+          };
+          return fsPatch(metaPath(), fields, s.idToken);
+        }).then(function () {
+          /* امسحي القطع الزيادة */
+          return fsGet(metaPath() + '/chunks', s.idToken).catch(function () { return null; });
+        }).then(function (list) {
+          if (!list || !list.documents) return;
+          var extra = list.documents.filter(function (d) {
+            var id = parseInt(String(d.name).split('/').pop(), 10);
+            return id >= n;
+          });
+          return Promise.all(extra.map(function (d) {
+            return fsDelete(String(d.name).replace('https://firestore.googleapis.com/v1/', ''), s.idToken);
+          }));
+        }).then(function () {
+          jset(LS_LAST, String(Date.now()));
+          return { ok: true, at: Date.now() };
+        });
+      });
+    }).catch(function (e) {
+      var m = String(e && e.message || e);
+      return { err: /401|403/.test(m) ? 'auth' : 'net', detail: m };
+    });
+  }
+
+  function pull(force) {
+    if (!S || !S.dek) return Promise.resolve({ err: 'nosession' });
+    return ensureToken().then(function (s) {
+      return fsGet(metaPath(), s.idToken).then(function (doc) {
+        if (!doc) return { empty: true };
+        var at = fv(doc, 'at') || 0;
+        var last = parseInt(jget(LS_LAST) || '0', 10);
+        if (!force && at <= last) return { same: true, at: at };
+        var n = fv(doc, 'n') || 1, ivv = fv(doc, 'iv'), jobs = [], i;
+        for (i = 0; i < n; i++) jobs.push(fsGet(chunkPath(i), s.idToken));
+        return Promise.all(jobs).then(function (docs) {
+          var b = docs.map(function (d) { return d ? (fv(d, 'b') || '') : ''; }).join('');
+          return openData(S.dek, { iv: ivv, ct: b }).then(function (remote) {
+            var applied = mergeInto(remote);
+            jset(LS_LAST, String(at));
+            return { applied: applied, at: at };
+          }, function () { return { err: 'key' }; });
+        });
+      });
+    }).catch(function (e) {
+      var m = String(e && e.message || e);
+      return { err: /401|403/.test(m) ? 'auth' : 'net', detail: m };
+    });
+  }
+
+  function schedule() {
+    if (!S || !S.dek) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () { timer = null; push(); }, 2500);
+  }
+  /* أي كتابة في localStorage من التطبيق بتفعّل الرفع بعد شوية */
+  (function hook() {
+    try {
+      var orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        var r = orig.apply(this, arguments);
+        try {
+          if (k !== LS_SESSION && k !== LS_LAST && k !== LS_CONF && k !== 'lh-token' && k !== 'lh-pass' && k !== 'lh-syncbad') {
+            if (IS_STUDY ? (k.indexOf('sc:') === 0) : (k.indexOf('lh') === 0)) schedule();
+          }
+        } catch (e) { }
+        return r;
+      };
+    } catch (e) { }
+  })();
+
+  /* ------------------------------------------------------------------ migration */
+  /* من الجهاز ده: بيانات المتصفح بتطلع مع أول دخول. ولو فيه عبارة قديمة محفوظة
+     والتوكن القديم لسه على الجهاز، بنجيب الملف المشفّر القديم من GitHub ونفكّه
+     ونضمّه — من غير ما نمسح حاجة على المستودع. */
+  function migrateOld() {
+    var pass = jget('lh-pass'), tok = jget('lh-token');
+    if (!pass || !tok) return Promise.resolve({ skipped: true });
+    return fetch('https://api.github.com/repos/saraoraalex-debug/life-dashboard-sync/contents/' + (IS_STUDY ? 'study.json' : 'data.json'),
+      { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (f) {
+        if (!f || !f.content) return { skipped: true };
+        var blob = JSON.parse(dec(unb64(String(f.content).replace(/\s/g, ''))));
+        var salt = enc('lh-sync-v1');
+        return crypto.subtle.importKey('raw', enc(pass), 'PBKDF2', false, ['deriveKey']).then(function (base) {
+          return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 150000, hash: 'SHA-256' },
+            base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        }).then(function (k) {
+          return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, k, unb64(blob.ct));
+        }).then(function (pt) {
+          var old = JSON.parse(dec(pt));
+          var applied = mergeInto(old);
+          return { applied: applied };
+        });
+      }).catch(function () { return { skipped: true }; });
+  }
+
+  /* ----------------------------------------------------------------------- API */
+  window.LHAcct = {
+    app: APP,
+    session: function () { return S; },
+    isOn: function () { return !!(S && S.dek); },
+    email: function () { return S ? S.email : ''; },
+    /* إنشاء حساب جديد */
+    create: function (email, password) {
+      email = String(email || '').trim();
+      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return Promise.resolve({ err: 'bademail' });
+      if (String(password || '').length < 8) return Promise.resolve({ err: 'weak' });
+      return signUp(email, password).then(function (r) {
+        if (r.err) return r;
+        var salt = rand(16), dek = rand(32);
+        return wrapKey(dek, password, salt).then(function (wrap) {
+          var rc = recoveryCode();
+          return wrapKey(dek, normRecovery(rc), salt).then(function (rec) {
+            S = {
+              uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
+              exp: Date.now() + 3600000, salt: b64(salt), dek: dek, wrap: wrap, rec: rec, created: Date.now()
+            };
+            setSession(S);
+            return migrateOld().then(function (m) {
+              return push().then(function (p) {
+                return { ok: true, recovery: rc, migrated: (m && m.applied) || 0, pushed: !!(p && p.ok) };
+              });
+            });
+          });
+        });
+      });
+    },
+    /* دخول */
+    login: function (email, password, recovery) {
+      email = String(email || '').trim();
+      return signIn(email, password).then(function (r) {
+        if (r.err) return r;
+        return fsGet('u/' + r.d.localId + '/apps/' + APP, r.d.idToken).then(function (doc) {
+          if (!doc) {
+            /* حساب موجود بس مالوش بيانات لهذا التطبيق: نبدأ من بيانات الجهاز */
+            var salt = rand(16), dek = rand(32);
+            return wrapKey(dek, password, salt).then(function (wrap) {
+              var rc = recoveryCode();
+              return wrapKey(dek, normRecovery(rc), salt).then(function (recw) {
+                S = {
+                  uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
+                  exp: Date.now() + 3600000, salt: b64(salt), dek: dek, wrap: wrap, rec: recw
+                };
+                setSession(S);
+                return push().then(function () { return { ok: true, fresh: true, recovery: rc }; });
+              });
+            });
+          }
+          var saltB = unb64(fv(doc, 'salt') || ''), wrapped = { iv: fv(doc, 'wrapIv'), ct: fv(doc, 'wrapCt') };
+          var recW = fv(doc, 'rCt') ? { iv: fv(doc, 'rIv'), ct: fv(doc, 'rCt') } : null;
+          function finish(dekRaw, how) {
+            S = {
+              uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
+              exp: Date.now() + 3600000, salt: b64(saltB), dek: dekRaw, wrap: wrapped, rec: recW
+            };
+            setSession(S);
+            return pull(true).then(function (p) {
+              return { ok: true, how: how, applied: (p && p.applied) || 0, empty: !!(p && p.empty) };
+            });
+          }
+          return unwrapKey(wrapped, password, saltB).then(function (dekRaw) {
+            return finish(dekRaw, 'pass');
+          }, function () {
+            if (recovery && recW) {
+              return unwrapKey(recW, normRecovery(recovery), saltB).then(function (dekRaw) {
+                return finish(dekRaw, 'recovery');
+              }, function () { return { err: 'badrecovery' }; });
+            }
+            return { err: 'needrecovery' };
+          });
+        });
+      });
+    },
+    logout: function () { setSession(null); S = null; },
+    /* تغيير كلمة السر: بيعيد لف المفتاح بكلمة السر الجديدة — البيانات نفسها مش بتتشفر من جديد */
+    changePassword: function (oldPass, newPass) {
+      if (!S) return Promise.resolve({ err: 'nosession' });
+      if (String(newPass || '').length < 8) return Promise.resolve({ err: 'weak' });
+      var saltB = unb64(S.salt);
+      return unwrapKey(S.wrap, oldPass, saltB).then(function (dekRaw) {
+        return ensureToken().then(function (s) {
+          return changePassword(s.idToken, newPass).then(function (r) {
+            if (r.err) return r;
+            S.idToken = r.d.idToken || s.idToken; S.refreshToken = r.d.refreshToken || s.refreshToken;
+            S.exp = Date.now() + 3600000;
+            return wrapKey(dekRaw, newPass, saltB).then(function (w) {
+              S.wrap = w; setSession(S);
+              return push().then(function () { return { ok: true }; });
+            });
+          });
+        });
+      }, function () { return { err: 'badpass' }; });
+    },
+    /* كود استعادة جديد */
+    newRecovery: function (password) {
+      if (!S) return Promise.resolve({ err: 'nosession' });
+      var saltB = unb64(S.salt);
+      return unwrapKey(S.wrap, password, saltB).then(function (dekRaw) {
+        var rc = recoveryCode();
+        return wrapKey(dekRaw, normRecovery(rc), saltB).then(function (w) {
+          S.rec = w; setSession(S);
+          return push().then(function () { return { ok: true, recovery: rc }; });
+        });
+      }, function () { return { err: 'badpass' }; });
+    },
+    sendReset: function (email) { return resetEmail(String(email || '').trim()); },
+    wipe: function () {
+      if (!S) return Promise.resolve({ err: 'nosession' });
+      return ensureToken().then(function (s) {
+        return fsGet(metaPath() + '/chunks', s.idToken).catch(function () { return null; }).then(function (list) {
+          var jobs = [fsDelete(metaPath(), s.idToken)];
+          if (list && list.documents) {
+            list.documents.forEach(function (d) {
+              jobs.push(fsDelete(String(d.name).replace('https://firestore.googleapis.com/v1/', ''), s.idToken));
+            });
+          }
+          return Promise.all(jobs);
+        }).then(function () { return deleteAccount(s.idToken); }).then(function () {
+          setSession(null); S = null; return { ok: true };
+        });
+      });
+    },
+    push: push,
+    pull: pull,
+    schedule: schedule,
+    hasLocal: hasLocal,
+    lastSync: function () { return parseInt(jget(LS_LAST) || '0', 10); },
+    conflicts: function () { try { return JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { return []; } },
+    clearConflicts: function () { jdel(LS_CONF); },
+    /* تشغيل تلقائي عند فتح الصفحة */
+    boot: function () {
+      if (!S || !S.dek) return Promise.resolve({ off: true });
+      return pull().then(function (r) {
+        if (r && r.applied) return { reload: true, applied: r.applied };
+        return r;
+      });
+    }
+  };
+})();
