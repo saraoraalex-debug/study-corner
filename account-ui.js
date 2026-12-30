@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v17';
+  var BUILD = 'v18';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -222,12 +222,12 @@
     add(c, st);
     /* كارت اختلاف المفاتيح اتشال مؤقتاً لحد ما نموذج المفتاح الجديد يخلص */
 
-    /* وضع الأمان: نسخة احتياطية من بيانات الجهاز ده، ومفيش أي اتصال بالسيرفر */
-    if (window.LHAcct.safe && window.LHAcct.safe()) {
+    /* نسخة احتياطية من بيانات الجهاز ده — الكارت دايماً موجود */
+    if (true) {
       var bc = card();
       add(bc, eyebrow('نسخة احتياطية'));
       add(bc, el('h3', { class: 'lh-card-title', text: 'خدي نسخة من بيانات الجهاز ده' }));
-      add(bc, hint('المزامنة متوقفة مؤقتاً وأنا بظبطها، فمفيش أي حاجة بتتكتب على السيرفر. الملف ده فيه كل اللي على الجهاز ده — سيبيه معاك لحد ما نخلّص.'));
+      add(bc, hint('الملف ده فيه كل اللي على الجهاز ده زي ما هو. خدي نسخة قبل أي خطوة كبيرة، وسيبيها معاك.'));
       var bbtn = btn('نزّلي النسخة');
       var bmsg = el('div', { class: 'lh-acct-msg', style: 'display:none' });
       bbtn.addEventListener('click', function () {
@@ -244,7 +244,7 @@
       });
       add(bc, bbtn); add(bc, bmsg);
       add(box, bc);
-      return box;
+      if (window.LHAcct.safe && window.LHAcct.safe()) return box;
     }
 
     var row = el('div', { class: 'lh-acct-row' });

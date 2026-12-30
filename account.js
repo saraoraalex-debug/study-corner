@@ -385,9 +385,8 @@
   /* ---------------------------------------------------------------------- sync */
   /* وضع الأمان: مفيش رفع ولا تنزيل خالص لحد ما يتشال بإيد */
   function safeNow() {
-    /* وضع الأمان شغال على كل حساب حقيقي. الاستثناء الوحيد: حسابات الاختبار kai.*@example.com */
-    var e = String((S && S.email) || '').toLowerCase();
-    return !(/^kai\./.test(e) && /@example\.com$/.test(e));
+    /* وضع الأمان اتفك بكلمة من صاحبة الحساب. الكود باقي جاهز لو احتجناه تاني. */
+    return false;
   }
   var S = session();
   var busy = false, pending = null, timer = null;
