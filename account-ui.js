@@ -356,7 +356,8 @@
       if (document.getElementById('lhacct-btn')) return;
       ensureCSS();
       var st = el('style'); st.textContent = OVCSS; document.head.appendChild(st);
-      var b = el('button', { id: 'lhacct-btn', type: 'button', title: 'الحساب' }, '⟲');
+      var b = el('button', { id: 'lhacct-btn', type: 'button', title: 'الحساب' });
+      b.textContent = '⟲';
       var ov = el('div', { id: 'lhacct-ov' });
       var box = el('div', { id: 'lhacct-box' });
       var x = el('button', { id: 'lhacct-x', type: 'button', text: '×' });
