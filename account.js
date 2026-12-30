@@ -68,6 +68,27 @@
       return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(wrapped.iv) }, k, unb64(wrapped.ct));
     });
   }
+  /* المفتاح بيتولّد من كلمة السر نفسها + السالت اللي على السيرفر.
+     كده أي جهاز بيكتب كلمة السر الصح بيوصل لنفس المفتاح بالظبط. */
+  function deriveDek(password, salt) {
+    return crypto.subtle.importKey('raw', enc(password), 'PBKDF2', false, ['deriveBits'])
+      .then(function (base) {
+        return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt, iterations: ITER, hash: 'SHA-256' }, base, 256);
+      }).then(function (bits) { return new Uint8Array(bits); });
+  }
+  function rawWrap(rawKey, keyToWrap) {
+    return importDek(rawKey).then(function (k) {
+      var iv = rand(12);
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, keyToWrap).then(function (ct) {
+        return { iv: b64(iv), ct: b64(ct) };
+      });
+    });
+  }
+  function rawUnwrap(rawKey, wrapped) {
+    return importDek(rawKey).then(function (k) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(wrapped.iv) }, k, unb64(wrapped.ct));
+    }).then(function (pt) { return new Uint8Array(pt); });
+  }
   function importDek(dekRaw) {
     return crypto.subtle.importKey('raw', dekRaw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   }
@@ -354,7 +375,8 @@
       return Promise.all(jobs).then(function () {
         var at = Date.now();
         var fields = {
-          iv: sv(blob.iv), n: iv(n), ver: iv(2), at: iv(at), size: iv(b.length), app: sv(APP),
+          iv: sv(blob.iv), n: iv(n), ver: iv(S.derived ? 3 : 2), at: iv(at), size: iv(b.length), app: sv(APP),
+          chIv: sv(S.chain ? S.chain.iv : ''), chCt: sv(S.chain ? S.chain.ct : ''),
           salt: sv(S.salt), wrapIv: sv(S.wrap.iv), wrapCt: sv(S.wrap.ct),
           rIv: sv(S.rec ? S.rec.iv : ''), rCt: sv(S.rec ? S.rec.ct : '')
         };
@@ -390,6 +412,20 @@
     return adoptKey(sessionPass);
   }
 
+  /* ترقية جهاز عنده المفتاح القديم: نشتق مفتاح جديد من كلمة السر، ونلفه بالقديم
+     عشان كود الاستعادة يفضل شغال، ونرفع البيانات مشفرة بالمفتاح الجديد. */
+  function upgradeKey(password, saltB, oldDek) {
+    return deriveDek(password, saltB).then(function (newDek) {
+      return rawWrap(oldDek, newDek).then(function (chain) {
+        return wrapKey(newDek, password, saltB).then(function (w) {
+          S.dek = newDek; S.derived = true; S.wrap = w; S.chain = chain;
+          setSession(S);
+          return push();
+        });
+      });
+    });
+  }
+
   function adoptKey(password) {
     if (!S) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
@@ -398,6 +434,20 @@
         var saltB;
         try { saltB = unb64(fv(doc, 'salt') || ''); } catch (e) { return { err: 'bad' }; }
         var wrapped = { iv: fv(doc, 'wrapIv'), ct: fv(doc, 'wrapCt') };
+        var dverA = fv(doc, 'ver') || 2;
+        if (dverA >= 3) {
+          return deriveDek(String(password || ''), saltB).then(function (dekRaw) {
+            S.dek = dekRaw; S.salt = b64(saltB); S.derived = true;
+            if (fv(doc, 'chCt')) S.chain = { iv: fv(doc, 'chIv'), ct: fv(doc, 'chCt') };
+            var savedA = setSession(S);
+            clearKey();
+            return pullDoc(s, doc, true, true).then(function (r) {
+              return push().then(function (w) {
+                return { ok: true, applied: (r && r.applied) || 0, pushed: !!(w && w.ok), saved: savedA };
+              });
+            });
+          }, function () { return { err: 'badpass' }; });
+        }
         return unwrapKey(wrapped, String(password || ''), saltB).then(function (dekRaw) {
           S.dek = dekRaw;
           S.salt = b64(saltB);
@@ -546,14 +596,15 @@
       sessionPass = password;
       return signUp(email, password).then(function (r) {
         if (r.err) return r;
-        var salt = rand(16), dek = rand(32);
-        return wrapKey(dek, password, salt).then(function (wrap) {
+        var salt = rand(16);
+        return deriveDek(password, salt).then(function (dek) { return wrapKey(dek, password, salt).then(function (wrap) {
           var rc = recoveryCode();
           return wrapKey(dek, normRecovery(rc), salt).then(function (rec) {
             S = {
               uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
               exp: Date.now() + 3600000, salt: b64(salt), dek: dek, wrap: wrap, rec: rec, created: Date.now()
             };
+            S.derived = true;
             setSession(S);
             return migrateOld().then(function (m) {
               return push().then(function (p) {
@@ -561,6 +612,7 @@
               });
             });
           });
+        });
         });
       });
     },
@@ -588,23 +640,42 @@
           }
           var saltB = unb64(fv(doc, 'salt') || ''), wrapped = { iv: fv(doc, 'wrapIv'), ct: fv(doc, 'wrapCt') };
           var recW = fv(doc, 'rCt') ? { iv: fv(doc, 'rIv'), ct: fv(doc, 'rCt') } : null;
+          var chW = fv(doc, 'chCt') ? { iv: fv(doc, 'chIv'), ct: fv(doc, 'chCt') } : null;
+          var dver = fv(doc, 'ver') || 2;
           function finish(dekRaw, how) {
             quiet = true;
+            var derivedNow = (how === 'derived' || how === 'chain');
             S = {
               uid: r.d.localId, email: r.d.email, idToken: r.d.idToken, refreshToken: r.d.refreshToken,
-              exp: Date.now() + 3600000, salt: b64(saltB), dek: dekRaw, wrap: wrapped, rec: recW
+              exp: Date.now() + 3600000, salt: b64(saltB), dek: dekRaw, wrap: wrapped, rec: recW,
+              chain: chW || null, derived: derivedNow
             };
             setSession(S);
             return pull(true).then(function (p) {
               return { ok: true, how: how, applied: (p && p.applied) || 0, empty: !!(p && p.empty) };
             });
           }
+          if (dver >= 3) {
+            /* المفتاح بيتولّد من كلمة السر: نفس الكلمة = نفس المفتاح على أي جهاز */
+            return deriveDek(password, saltB).then(function (dekRaw) {
+              return finish(dekRaw, 'derived');
+            }, function () { return { err: 'net' }; });
+          }
           return unwrapKey(wrapped, password, saltB).then(function (dekRaw) {
-            return finish(dekRaw, 'pass');
+            return finish(dekRaw, 'pass').then(function (res) {
+              if (!res || !res.ok) return res;
+              /* ترقية تلقائية: نعيد تشفير البيانات بالمفتاح المشتق من كلمة السر */
+              return upgradeKey(password, saltB, dekRaw).then(function (u) {
+                res.upgraded = !!(u && u.ok);
+                return res;
+              }, function () { return res; });
+            });
           }, function () {
             if (recovery && recW) {
               return unwrapKey(recW, normRecovery(recovery), saltB).then(function (dekRaw) {
-                return finish(dekRaw, 'recovery');
+                if (!chW) return finish(dekRaw, 'recovery');
+                return rawUnwrap(dekRaw, chW).then(function (cur) { return finish(cur, 'chain'); },
+                  function () { return finish(dekRaw, 'recovery'); });
               }, function () { return { err: 'badrecovery' }; });
             }
             return { err: 'needrecovery' };
