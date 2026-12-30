@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v15';
+  var BUILD = 'v16';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -217,64 +217,10 @@
     var last = window.LHAcct.lastSync();
     var stTxt = last ? 'آخر مزامنة: ' + fmt(last) : 'متوصلة، ولسه ما زامنتش.';
     var le = window.LHAcct.lastErr ? window.LHAcct.lastErr() : null;
-    if (le && le.at) stTxt += '\nآخر محاولة فشلت: ' + fmt(le.at) + ' — ' + (le.code === 'auth' ? 'الجلسة انتهت، اكتبي كلمة السر تاني.' : (le.code === 'key' ? 'الجهاز مش قادر يفتح نسخة السيرفر.' : 'مش عارفة أوصل للسيرفر.'));
+    if (le && le.at) stTxt += '\nآخر محاولة: ' + fmt(le.at) + ' — مش ناجحة، وبنظبطها.';
     var st = el('p', { class: 'lh-acct-st', text: stTxt, style: 'white-space:pre-line' });
     add(c, st);
-    /* لو الجهاز ده مش قادر يفتح نسخة السيرفر: نقولها بالعربي ونعطيها زرار واحد */
-    if (window.LHAcct.keyBad && window.LHAcct.keyBad()) {
-      var kc = card();
-      add(kc, eyebrow('المزامنة'));
-      add(kc, el('h3', { class: 'lh-card-title', text: 'الجهاز ده مش شايف نسخة السيرفر' }));
-      add(kc, hint('حصل إن الجهازين عملوا مفتاحين مختلفين في الأول، فكل واحد كان بيحفظ في حاله. اكتبي كلمة السر مرة واحدة هنا، وهناخد نسخة السيرفر ونضم كل حاجة عليها.'));
-      var kp = el('input', { class: 'lh-acct-in', type: 'password', placeholder: 'كلمة السر', dir: 'ltr', autocomplete: 'current-password' });
-      add(kc, kp);
-      var kbtn = btn('وحّدي النسخة');
-      var kmsg = el('div', { class: 'lh-acct-msg', style: 'display:none' });
-      var typed = '';
-      var retry = btn('جرّبي تاني بنفس الكلمة');
-      retry.style.display = 'none';
-      function run() {
-        kbtn.disabled = true; kp.disabled = true;
-        kbtn.textContent = 'بنجيب بياناتك…';
-        retry.style.display = 'none';
-        kmsg.style.display = 'block'; kmsg.className = 'lh-acct-msg warn';
-        kmsg.textContent = 'بندوّر على نسخة السيرفر ونفكها. لو النت بطيء ممكن تاخد نص دقيقة — سيبها لحد ما تخلص.';
-        window.LHAcct.adoptKey(typed).then(function (r) {
-          kbtn.disabled = false; kp.disabled = false; kbtn.textContent = 'وحّدي النسخة';
-          if (r && r.ok) {
-            kmsg.className = 'lh-acct-msg ok';
-            kmsg.textContent = 'اتوحّدت ✓ ' + (r.applied ? ('وصل ' + r.applied + ' حاجة من السيرفر. ') : '') +
-              (r.saved === false ? 'بس المتصفح مش قادر يحفظ الجلسة (مساحة ممتلئة أو تصفح خاص) — هتفضل شغالة لحد ما تقفلي الصفحة.' : 'هتحدّث الصفحة دلوقتي.');
-            setTimeout(function () { location.reload(); }, 1400);
-            return;
-          }
-          kmsg.className = 'lh-acct-msg err';
-          if (r && r.err === 'badpass') {
-            kmsg.textContent = 'كلمة السر دي بتفتح الحساب، بس مش هي اللي اتقفل بيها مفتاح التشفير على السيرفر — ده بيحصل لو كلمة السر اتغيرت من جهاز تاني. مش هطلبها منك تاني في الفاضي: يا إما كود الاستعادة اللي حفظتيه، يا إما «جرّبي كلمة سر تانية».';
-            retry.style.display = 'inline-block';
-          } else if (r && (r.err === 'net' || r.err === 'auth')) {
-            kmsg.textContent = (r.err === 'auth' ? 'الجلسة انتهت على الجهاز ده. ' : 'مش قادرة أوصل للسيرفر. ') + 'الكلمة محفوظة عندي في الصفحة — دوسي «جرّبي تاني بنفس الكلمة» ومش هتكتبيها تاني.';
-            retry.style.display = 'inline-block';
-          } else {
-            kmsg.textContent = MSG[(r && r.err) || 'net'] || MSG.net;
-            retry.style.display = 'inline-block';
-          }
-        });
-      }
-      kbtn.addEventListener('click', function () {
-        var v = String(kp.value || '').trim();
-        if (v) typed = v;
-        if (!typed) { kmsg.style.display = 'block'; kmsg.className = 'lh-acct-msg err'; kmsg.textContent = 'اكتبي كلمة السر الأول.'; return; }
-        run();
-      });
-      retry.addEventListener('click', function () { if (typed) run(); });
-      var krow = el('div', { class: 'lh-acct-row' });
-      add(krow, kbtn);
-      add(krow, retry);
-      add(kc, krow);
-      add(kc, kmsg);
-      add(box, kc);
-    }
+    /* كارت اختلاف المفاتيح اتشال مؤقتاً لحد ما نموذج المفتاح الجديد يخلص */
 
     var row = el('div', { class: 'lh-acct-row' });
     var now = btn('زامني دلوقتي');
@@ -287,12 +233,11 @@
         now.disabled = false; now.textContent = 'زامني دلوقتي';
         var pullErr = r.p && r.p.err, pushErr = r.q && r.q.err;
         if (pullErr === 'key' || pushErr === 'key') {
-          st.textContent = 'الجهاز ده مش قادر يفتح النسخة اللي على السيرفر. اكتبي كلمة السر في الكارت اللي فوق ودوسي «وحّدي النسخة».';
-          if (window.LHAcct.keyBad && window.LHAcct.keyBad()) viewRefresh();
+          st.textContent = 'بنظبط المزامنة على الجهاز ده. مش محتاجة تعملي حاجة — هتظبط لوحدها.';
           return;
         }
         if (pullErr === 'nosession' || pushErr === 'nosession' || pullErr === 'auth' || pushErr === 'auth') {
-          st.textContent = 'الجلسة على الجهاز ده خلصت. اكتبي كلمة السر تحت ودوسي «دخول» — بياناتك محفوظة زي ما هي.';
+          st.textContent = 'مش قادرة أوصل للسيرفر دلوقتي. بياناتك محفوظة زي ما هي.';
           return;
         }
         if (pullErr || pushErr) {
@@ -448,18 +393,10 @@
     add(bar, btag);
     document.body.insertBefore(bar, document.body.firstChild);
     function paint() {
-      var bad = window.LHAcct.keyBad && window.LHAcct.keyBad();
       var last = window.LHAcct.lastSync();
-      var ok = window.LHAcct.sessionOk ? window.LHAcct.sessionOk() : true;
-      var err = window.LHAcct.lastErr ? window.LHAcct.lastErr() : null;
-      var fresh = !!(err && err.at && (Date.now() - err.at) < 30 * 60000);
-      bar.className = (bad || !ok || fresh) ? 'bad' : '';
-      if (!ok) txt.textContent = 'الجهاز ده محتاج تسجيل دخول تاني — اضغطي هنا واكتبي كلمة السر';
-      else if (bad) txt.textContent = 'الجهاز ده مش متوصل بالسيرفر — اضغطي هنا واكتبي كلمة السر مرة واحدة';
-      else if (fresh && err.code === 'auth') txt.textContent = 'الجلسة انتهت على الجهاز ده — اضغطي هنا واكتبي كلمة السر تاني';
-      else if (fresh) txt.textContent = 'المزامنة بتفشل — مش عارفة أوصل للسيرفر. اضغطي هنا';
-      else if (last) txt.textContent = 'متوصلة · آخر مزامنة ' + fmt(last);
-      else txt.textContent = 'متوصلة · لسه ما زامنتش';
+      bar.className = '';
+      if (last) txt.textContent = 'مسجلة دخول · آخر مزامنة ' + fmt(last);
+      else txt.textContent = 'مسجلة دخول';
     }
     paint();
     window.__lhPaintBar = paint;

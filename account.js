@@ -408,6 +408,9 @@
      وأول واحد فيهم عمل مفتاح لوحده). بناخد مفتاح السيرفر بكلمة السر — مرة واحدة بس. */
   /* لو كلمة السر لسه في الذاكرة من الدخول، بنظبط المفتاح لوحده من غير ما نسأل */
   function autoHeal() {
+    /* متوقف مؤقتاً: مفيش أي حاجة تلقائية بتسأل أو بتصلّح من غير ما تدوس بنفسها */
+    return Promise.resolve({ skipped: true });
+    /* eslint-disable no-unreachable */
     if (!keyBad() || !sessionPass) return Promise.resolve({ skipped: true });
     return adoptKey(sessionPass);
   }
