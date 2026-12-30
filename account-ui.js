@@ -251,14 +251,29 @@
     var now = btn('زامني دلوقتي');
     now.addEventListener('click', function () {
       now.disabled = true; now.textContent = 'بيزامن…';
+      st.textContent = 'بنجرّب…';
       window.LHAcct.pull(true).then(function (p) {
         return window.LHAcct.push().then(function (q) { return { p: p, q: q }; });
       }).then(function (r) {
         now.disabled = false; now.textContent = 'زامني دلوقتي';
-        if (r.q && r.q.err === 'key') { st.textContent = 'مش قادرة أفتح نسخة السيرفر من الجهاز ده — استخدمي «وحّدي النسخة» تحت.'; viewRefresh(); return; }
-        if (r.q && r.q.err) { st.textContent = MSG[r.q.err] || MSG.net; return; }
-        st.textContent = 'آخر مزامنة: ' + fmt(window.LHAcct.lastSync());
-        if (r.p && r.p.applied) { location.reload(); }
+        var pullErr = r.p && r.p.err, pushErr = r.q && r.q.err;
+        if (pullErr === 'key' || pushErr === 'key') {
+          st.textContent = 'الجهاز ده مش قادر يفتح النسخة اللي على السيرفر. اكتبي كلمة السر في الكارت اللي فوق ودوسي «وحّدي النسخة».';
+          if (window.LHAcct.keyBad && window.LHAcct.keyBad()) viewRefresh();
+          return;
+        }
+        if (pullErr || pushErr) {
+          st.textContent = 'مش عارفة أوصل للسيرفر دلوقتي (' + (MSG[pullErr || pushErr] || MSG.net) + '). اتأكدي من النت وجرّبي تاني.';
+          return;
+        }
+        var got = (r.p && r.p.applied) || 0;
+        var up = (r.q && r.q.ok) ? 'وترفع اللي عندك' : '';
+        if (got) {
+          st.textContent = 'نزّلنا ' + got + ' حاجة من السيرفر ' + up + ' — الصفحة هتتحدّث دلوقتي.';
+          setTimeout(function () { location.reload(); }, 900);
+        } else {
+          st.textContent = 'تمام، مفيش جديد على السيرفر ' + (up ? up + ' ' : '') + '· آخر مزامنة ' + fmt(window.LHAcct.lastSync());
+        }
       });
     });
     add(row, now);
@@ -367,6 +382,42 @@
     return c;
   }
 
+
+  /* شريط حالة دايماً ظاهر فوق: مين مسجل دخول، ومتوصلة بالسيرفر ولا لأ */
+  function mountStatusBar() {
+    if (document.getElementById('lh-syncbar')) return;
+    if (!window.LHAcct || !window.LHAcct.isOn()) return;
+    var st = el('style');
+    st.textContent = [
+      '#lh-syncbar{position:sticky;top:0;z-index:9990;display:flex;align-items:center;gap:8px;padding:7px 12px;background:#FFFDF6;border-bottom:1px solid #F1E7DA;font-family:Rubik,system-ui,sans-serif;font-size:11.5px;color:#6B5F58;direction:rtl;cursor:pointer}',
+      '#lh-syncbar .dot{width:8px;height:8px;border-radius:99px;flex:none;background:#8FBF8A}',
+      '#lh-syncbar.bad{background:#FFF3F5;border-bottom-color:#F3D6DB;color:#8C4351}',
+      '#lh-syncbar.bad .dot{background:#D2667C}',
+      '#lh-syncbar .mail{opacity:.85;direction:ltr;font-size:11px}',
+      '#lh-syncbar .act{margin-inline-start:auto;border:1px solid #EFD3D8;background:#fff;color:#A8505F;border-radius:9px;padding:4px 9px;font-family:inherit;font-size:11px}'
+    ].join('');
+    document.head.appendChild(st);
+    var bar = el('div', { id: 'lh-syncbar' });
+    bar.addEventListener('click', function () { if (location.hash !== '#sync') location.hash = '#sync'; });
+    var dot = el('span', { class: 'dot' });
+    var txt = el('span', {});
+    var mail = el('span', { class: 'mail' }, window.LHAcct.email() || '');
+    var act = el('span', { class: 'act' }, 'الحساب');
+    add(bar, dot); add(bar, txt); add(bar, mail); add(bar, act);
+    document.body.insertBefore(bar, document.body.firstChild);
+    function paint() {
+      var bad = window.LHAcct.keyBad && window.LHAcct.keyBad();
+      var last = window.LHAcct.lastSync();
+      bar.className = bad ? 'bad' : '';
+      if (bad) txt.textContent = 'الجهاز ده مش متوصل بالسيرفر — اضغطي هنا واكتبي كلمة السر مرة واحدة';
+      else if (last) txt.textContent = 'متوصلة · آخر مزامنة ' + fmt(last);
+      else txt.textContent = 'متوصلة · لسه ما زامنتش';
+    }
+    paint();
+    setInterval(paint, 20000);
+    window.__lhPaintBar = paint;
+  }
+
   function onReady(fn) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
     else setTimeout(fn, 0);
@@ -440,7 +491,9 @@
     onReady(function () {
       setTimeout(function () {
         if (!window.LHAcct || !window.LHAcct.isOn()) return;
+        mountStatusBar();
         window.LHAcct.boot().then(function (r) {
+          if (window.__lhPaintBar) window.__lhPaintBar();
           if (window.LHAcct.keyBad && window.LHAcct.keyBad()) { try { viewRefresh(); } catch (e) { } }
           if (r && r.reload) {
             if (!sessionStorage.getItem('lh-acct-reloaded')) {

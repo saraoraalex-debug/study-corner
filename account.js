@@ -288,6 +288,7 @@
   /* ---------------------------------------------------------------------- sync */
   var S = session();
   var busy = false, pending = null, timer = null;
+  var sessionPass = ''; /* في الذاكرة بس، بيتفضى مع إغلاق الصفحة */
 
   function metaPath() { return 'u/' + S.uid + '/apps/' + APP; }
   function chunkPath(i) { return metaPath() + '/chunks/' + i; }
@@ -368,6 +369,12 @@
 
   /* الجهاز ده عنده مفتاح مختلف عن اللي على السيرفر (حصل لما اتنين دخلوا في نفس الوقت
      وأول واحد فيهم عمل مفتاح لوحده). بناخد مفتاح السيرفر بكلمة السر — مرة واحدة بس. */
+  /* لو كلمة السر لسه في الذاكرة من الدخول، بنظبط المفتاح لوحده من غير ما نسأل */
+  function autoHeal() {
+    if (!keyBad() || !sessionPass) return Promise.resolve({ skipped: true });
+    return adoptKey(sessionPass);
+  }
+
   function adoptKey(password) {
     if (!S) return Promise.resolve({ err: 'nosession' });
     return ensureToken().then(function (s) {
@@ -520,6 +527,7 @@
       email = String(email || '').trim();
       if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return Promise.resolve({ err: 'bademail' });
       if (String(password || '').length < 8) return Promise.resolve({ err: 'weak' });
+      sessionPass = password;
       return signUp(email, password).then(function (r) {
         if (r.err) return r;
         var salt = rand(16), dek = rand(32);
@@ -543,6 +551,7 @@
     /* دخول */
     login: function (email, password, recovery) {
       email = String(email || '').trim();
+      sessionPass = password;
       return signIn(email, password).then(function (r) {
         if (r.err) return r;
         return fsGet('u/' + r.d.localId + '/apps/' + APP, r.d.idToken).then(function (doc) {
@@ -639,6 +648,7 @@
     push: push,
     pull: pull,
     adoptKey: adoptKey,
+    autoHeal: autoHeal,
     keyBad: keyBad,
     clearKey: clearKey,
     schedule: schedule,
@@ -650,7 +660,11 @@
     boot: function () {
       if (!S || !S.dek) return Promise.resolve({ off: true });
       startWatch();
-      return pull(true).then(function (r) { if (r && !r.err) clearKey(); return r; });
+      return pull(true).then(function (r) {
+        if (r && r.err === 'key' && sessionPass) return autoHeal().then(function () { return pull(true); });
+        if (r && !r.err) clearKey();
+        return r;
+      });
     }
   };
 })();
