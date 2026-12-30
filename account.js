@@ -346,6 +346,17 @@
     var applied = 0, conflicts = [];
     try { conflicts = JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { conflicts = []; }
     try { tombs = JSON.parse((remote && remote[LS_DEL]) || '{}') || {}; } catch (e) { tombs = {}; }
+    /* بنشيل التومبستون معانا كمان، عشان لو الجهاز ده رفع بعدين مايرجّعش العنصر المتمسوح */
+    try {
+      if (tombs && Object.keys(tombs).length) {
+        var mine = JSON.parse(jget(LS_DEL) || '{}') || {};
+        Object.keys(tombs).forEach(function (k) {
+          mine[k] = mine[k] || {};
+          Object.keys(tombs[k]).forEach(function (id) { if (!mine[k][id]) mine[k][id] = tombs[k][id]; });
+        });
+        jset(LS_DEL, JSON.stringify(mine));
+      }
+    } catch (e2) { }
     Object.keys(remote).forEach(function (k) {
       if (k === LS_CONF || k === LS_DEL) return;
       var loc = jget(k);
