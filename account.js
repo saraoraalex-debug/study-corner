@@ -232,6 +232,7 @@
       for (i = 0; i < keys.length; i++) {
         k = keys[i];
         if (k === LS_SESSION || k === LS_LAST || k === LS_CONF) continue;
+        if (k === LS_DEL) { out[k] = localStorage.getItem(k); continue; }
         if (k === 'lh-token' || k === 'lh-pass' || k === 'lh-syncbad') continue;
         if (k === 'lh_gemini_key') continue; /* مفتاح API مش بيتزامن */
         if (IS_STUDY) { if (k.indexOf('sc:') !== 0 || k === LS_CONF) continue; }
@@ -423,8 +424,45 @@
     });
   }
 
+  /* المسح بيتحوّل لتومبستون: بنقارن آخر حاجة اترفعت بالحالة الحالية،
+     وأي عنصر اختفى بنسجّل إنه متمسوح عشان مايرجعش من جهاز تاني. */
+  var lastSnap = null;
+  function diffDeletes(oldP, newP) {
+    if (!oldP) return 0;
+    var tombs = {};
+    try { tombs = JSON.parse(jget(LS_DEL) || '{}') || {}; } catch (e) { tombs = {}; }
+    var n = 0, now = Date.now();
+    Object.keys(oldP).forEach(function (k) {
+      if (k === LS_DEL || k === LS_CONF) return;
+      var a, b;
+      try { a = JSON.parse(oldP[k]); b = JSON.parse(newP[k] || 'null'); } catch (e) { return; }
+      if (!Array.isArray(a) || !Array.isArray(b) || !a.length) return;
+      if (!isPlainObj(a[0]) || a[0].id === undefined) return;
+      var keep = {};
+      b.forEach(function (x) { if (isPlainObj(x) && x.id !== undefined) keep[x.id] = 1; });
+      a.forEach(function (x) {
+        if (!isPlainObj(x) || x.id === undefined) return;
+        if (keep[x.id]) return;
+        tombs[k] = tombs[k] || {};
+        if (!tombs[k][x.id]) { tombs[k][x.id] = now; n++; }
+      });
+    });
+    var cutoff = now - 60 * 24 * 3600 * 1000;
+    Object.keys(tombs).forEach(function (k) {
+      var ids = Object.keys(tombs[k]).filter(function (id) { return tombs[k][id] > cutoff; });
+      if (!ids.length) { delete tombs[k]; return; }
+      var o = {};
+      ids.slice(-500).forEach(function (id) { o[id] = tombs[k][id]; });
+      tombs[k] = o;
+    });
+    if (n) jset(LS_DEL, JSON.stringify(tombs));
+    return n;
+  }
+
   function writeDoc(s, precondition, retries) {
-    return sealData(S.dek, collect()).then(function (blob) {
+    var cur = collect();
+    diffDeletes(lastSnap, cur);
+    return sealData(S.dek, cur).then(function (blob) {
       var b = blob.ct, n = Math.max(1, Math.ceil(b.length / CHUNK)), jobs = [], i;
       for (i = 0; i < n; i++) {
         (function (idx, part) { jobs.push(fsPatch(chunkPath(idx), { b: sv(part) }, s.idToken)); })(i, b.slice(i * CHUNK, (i + 1) * CHUNK));
@@ -439,6 +477,7 @@
         };
         return fsPatch(metaPath(), fields, s.idToken, precondition).then(function (res) {
           jset(LS_LAST, String((res && Date.parse(res.updateTime || '')) || at));
+          lastSnap = cur;
           noteErr('');
           return pruneChunks(s, n);
         }).then(function () { return { ok: true, at: at }; },
@@ -796,6 +835,7 @@
     push: push,
     pull: pull,
     safe: function () { return safeNow(); },
+    tombs: function () { try { return JSON.parse(jget(LS_DEL) || '{}'); } catch (e) { return {}; } },
     _merge: function (loc, rem, key) { tombs = {}; return deepMerge(loc, rem, key || 'k'); },
     _mergeTomb: function (loc, rem, key, t) { tombs = t || {}; return deepMerge(loc, rem, key || 'k'); },
     exportPayload: function () {
