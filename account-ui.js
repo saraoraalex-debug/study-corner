@@ -98,6 +98,7 @@
       }, 600);
     }
     else add(wrap, signedOut());
+    add(wrap, footLine());
     return wrap;
   }
 
@@ -262,6 +263,10 @@
           if (window.LHAcct.keyBad && window.LHAcct.keyBad()) viewRefresh();
           return;
         }
+        if (pullErr === 'nosession' || pushErr === 'nosession' || pullErr === 'auth' || pushErr === 'auth') {
+          st.textContent = 'الجلسة على الجهاز ده خلصت. اكتبي كلمة السر تحت ودوسي «دخول» — بياناتك محفوظة زي ما هي.';
+          return;
+        }
         if (pullErr || pushErr) {
           st.textContent = 'مش عارفة أوصل للسيرفر دلوقتي (' + (MSG[pullErr || pushErr] || MSG.net) + '). اتأكدي من النت وجرّبي تاني.';
           return;
@@ -410,12 +415,16 @@
     var mail = el('span', { class: 'mail' }, window.LHAcct.email() || '');
     var act = el('span', { class: 'act' }, 'الحساب');
     add(bar, dot); add(bar, txt); add(bar, mail); add(bar, act);
+    var btag = el('span', { class: 'mail', style: 'opacity:.55;font-size:10px' }, 'v9');
+    add(bar, btag);
     document.body.insertBefore(bar, document.body.firstChild);
     function paint() {
       var bad = window.LHAcct.keyBad && window.LHAcct.keyBad();
       var last = window.LHAcct.lastSync();
-      bar.className = bad ? 'bad' : '';
-      if (bad) txt.textContent = 'الجهاز ده مش متوصل بالسيرفر — اضغطي هنا واكتبي كلمة السر مرة واحدة';
+      var ok = window.LHAcct.sessionOk ? window.LHAcct.sessionOk() : true;
+      bar.className = (bad || !ok) ? 'bad' : '';
+      if (!ok) txt.textContent = 'الجهاز ده محتاج تسجيل دخول تاني — اضغطي هنا واكتبي كلمة السر';
+      else if (bad) txt.textContent = 'الجهاز ده مش متوصل بالسيرفر — اضغطي هنا واكتبي كلمة السر مرة واحدة';
       else if (last) txt.textContent = 'متوصلة · آخر مزامنة ' + fmt(last);
       else txt.textContent = 'متوصلة · لسه ما زامنتش';
     }
@@ -435,6 +444,12 @@
     var fresh = view();
     mounted.parentNode.replaceChild(fresh, mounted);
     mounted = fresh;
+  }
+
+  function footLine() {
+    var p = el('p', { class: 'lh-acct-l', style: 'text-align:center;opacity:.7;margin-top:14px;font-size:10.5px;direction:ltr' });
+    p.textContent = location.host + ' · v9';
+    return p;
   }
 
   /* --------------------------------------------------------------- mounting */

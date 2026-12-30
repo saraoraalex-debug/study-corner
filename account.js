@@ -654,6 +654,7 @@
     schedule: schedule,
     hasLocal: hasLocal,
     lastSync: function () { return parseInt(jget(LS_LAST) || '0', 10); },
+    sessionOk: function () { try { var j = jget(LS_SESSION); if (!j) return false; var o = JSON.parse(j); return !!(o && o.dek && o.salt && o.email); } catch (e) { return false; } },
     conflicts: function () { try { return JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { return []; } },
     clearConflicts: function () { jdel(LS_CONF); },
     /* تشغيل تلقائي عند فتح الصفحة */
