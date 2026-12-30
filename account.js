@@ -335,6 +335,8 @@
     }
     if (loc === '') return rem;
     if (rem === '' || rem === null) return loc;
+    /* عدّاد صفر عند جهة ومش صفر عند التانية: ناخد اللي فيه رقم */
+    if (loc === 0 && typeof rem === 'number' && rem !== 0) return rem;
     return loc;
   }
 
