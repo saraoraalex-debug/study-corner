@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v14';
+  var BUILD = 'v15';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -462,7 +462,6 @@
       else txt.textContent = 'متوصلة · لسه ما زامنتش';
     }
     paint();
-    setInterval(paint, 20000);
     window.__lhPaintBar = paint;
   }
 
@@ -527,12 +526,8 @@
         mount();
         if (window.LHAcct && window.LHAcct.isOn()) {
           mountStatusBar();
-          window.LHAcct.boot().then(function (r) {
+          window.LHAcct.boot().then(function () {
             if (window.__lhPaintBar) window.__lhPaintBar();
-            if (r && r.reload && !sessionStorage.getItem('lh-acct-reloaded')) {
-              sessionStorage.setItem('lh-acct-reloaded', '1');
-              location.reload();
-            }
           });
         }
       }, 900);
@@ -550,13 +545,7 @@
         mountStatusBar();
         window.LHAcct.boot().then(function (r) {
           if (window.__lhPaintBar) window.__lhPaintBar();
-          if (window.LHAcct.keyBad && window.LHAcct.keyBad()) { try { viewRefresh(); } catch (e) { } }
-          if (r && r.reload) {
-            if (!sessionStorage.getItem('lh-acct-reloaded')) {
-              sessionStorage.setItem('lh-acct-reloaded', '1');
-              location.reload();
-            }
-          }
+          /* مفيش أي إعادة تحميل ولا أي مؤقت: الحالة بتظهر مرة، والزرار بإيدها */
         });
       }, 1500);
     });
