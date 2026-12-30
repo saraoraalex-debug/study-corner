@@ -5,7 +5,7 @@
   'use strict';
   var IS_STUDY = (window.LH_ACCOUNT_CFG && window.LH_ACCOUNT_CFG.app) === 'study';
   var SUGGEST = 'saraoraalex@gmail.com';
-  var BUILD = 'v12';
+  var BUILD = 'v13';
 
   function el(tag, props) {
     var n = document.createElement(tag), k;
@@ -215,7 +215,10 @@
     add(c, eyebrow('مسجلة دخول'));
     add(c, el('h3', { class: 'lh-card-title', text: s.email }));
     var last = window.LHAcct.lastSync();
-    var st = el('p', { class: 'lh-acct-st', text: last ? 'آخر مزامنة: ' + fmt(last) : 'متوصلة، ولسه ما زامنتش.' });
+    var stTxt = last ? 'آخر مزامنة: ' + fmt(last) : 'متوصلة، ولسه ما زامنتش.';
+    var le = window.LHAcct.lastErr ? window.LHAcct.lastErr() : null;
+    if (le && le.at) stTxt += '\nآخر محاولة فشلت: ' + fmt(le.at) + ' — ' + (le.code === 'auth' ? 'الجلسة انتهت، اكتبي كلمة السر تاني.' : (le.code === 'key' ? 'الجهاز مش قادر يفتح نسخة السيرفر.' : 'مش عارفة أوصل للسيرفر.'));
+    var st = el('p', { class: 'lh-acct-st', text: stTxt, style: 'white-space:pre-line' });
     add(c, st);
     /* لو الجهاز ده مش قادر يفتح نسخة السيرفر: نقولها بالعربي ونعطيها زرار واحد */
     if (window.LHAcct.keyBad && window.LHAcct.keyBad()) {
@@ -424,9 +427,13 @@
       var bad = window.LHAcct.keyBad && window.LHAcct.keyBad();
       var last = window.LHAcct.lastSync();
       var ok = window.LHAcct.sessionOk ? window.LHAcct.sessionOk() : true;
-      bar.className = (bad || !ok) ? 'bad' : '';
+      var err = window.LHAcct.lastErr ? window.LHAcct.lastErr() : null;
+      var fresh = !!(err && err.at && (Date.now() - err.at) < 30 * 60000);
+      bar.className = (bad || !ok || fresh) ? 'bad' : '';
       if (!ok) txt.textContent = 'الجهاز ده محتاج تسجيل دخول تاني — اضغطي هنا واكتبي كلمة السر';
       else if (bad) txt.textContent = 'الجهاز ده مش متوصل بالسيرفر — اضغطي هنا واكتبي كلمة السر مرة واحدة';
+      else if (fresh && err.code === 'auth') txt.textContent = 'الجلسة انتهت على الجهاز ده — اضغطي هنا واكتبي كلمة السر تاني';
+      else if (fresh) txt.textContent = 'المزامنة بتفشل — مش عارفة أوصل للسيرفر. اضغطي هنا';
       else if (last) txt.textContent = 'متوصلة · آخر مزامنة ' + fmt(last);
       else txt.textContent = 'متوصلة · لسه ما زامنتش';
     }

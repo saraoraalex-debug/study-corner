@@ -23,6 +23,7 @@
   };
   var LS_SESSION = IS_STUDY ? 'sc-acct' : 'lh-acct';
   var LS_LAST = IS_STUDY ? 'sc-acct-last' : 'lh-acct-last';
+  var LS_ERR = IS_STUDY ? 'sc-acct-err' : 'lh-acct-err';
   var LS_CONF = IS_STUDY ? 'sc:sync-conflicts' : 'lh-conflicts-acct';
   var CHUNK = 620000; /* حجم كل قطعة من الـ base64 */
 
@@ -156,6 +157,9 @@
 
   /* ------------------------------------------------------------------ firestore */
   var FS = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId + '/databases/(default)/documents/';
+  function noteErr(code) {
+    try { if (code) jset(LS_ERR, code + '|' + Date.now()); else jset(LS_ERR, ''); } catch (e) { }
+  }
   function fsGet(path, idToken) {
     return fetch(FS + path, { headers: { Authorization: 'Bearer ' + idToken }, cache: 'no-store' })
       .then(function (r) {
@@ -334,7 +338,7 @@
       });
     }).catch(function (e) {
       var m = String(e && e.message || e);
-      return { err: /401|403/.test(m) ? 'auth' : 'net', detail: m };
+      var c = /401|403/.test(m) ? 'auth' : 'net'; noteErr(c); return { err: c, detail: m };
     });
   }
 
@@ -353,6 +357,7 @@
         };
         return fsPatch(metaPath(), fields, s.idToken, precondition).then(function (res) {
           jset(LS_LAST, String((res && Date.parse(res.updateTime || '')) || at));
+          noteErr('');
           return pruneChunks(s, n);
         }).then(function () { return { ok: true, at: at }; },
           function (e) {
@@ -406,7 +411,7 @@
       });
     }).catch(function (e) {
       var m = String(e && e.message || e);
-      return { err: /401|403/.test(m) ? 'auth' : 'net' };
+      var c2 = /401|403/.test(m) ? 'auth' : 'net'; noteErr(c2); return { err: c2 };
     });
   }
 
@@ -437,6 +442,7 @@
       return openData(S.dek, { iv: ivv, ct: b }).then(function (remote) {
         var applied = mergeInto(remote);
         jset(LS_LAST, String(at));
+        noteErr('');
         if (applied > 0 && !quiet && !silent) refreshApp();
         return { applied: applied, at: at };
       }, function () { markKey(); return { err: 'key' }; });
@@ -454,7 +460,7 @@
       });
     }).catch(function (e) {
       var m = String(e && e.message || e);
-      return { err: /401|403/.test(m) ? 'auth' : 'net', detail: m };
+      var c = /401|403/.test(m) ? 'auth' : 'net'; noteErr(c); return { err: c, detail: m };
     });
   }
 
@@ -661,6 +667,12 @@
     schedule: schedule,
     hasLocal: hasLocal,
     lastSync: function () { return parseInt(jget(LS_LAST) || '0', 10); },
+    lastErr: function () {
+      var v = null; try { v = jget(LS_ERR); } catch (e) { }
+      if (!v) return null;
+      var p = String(v).split('|');
+      return { code: p[0], at: parseInt(p[1] || '0', 10) };
+    },
     sessionOk: function () { try { var j = jget(LS_SESSION); if (!j) return false; var o = JSON.parse(j); return !!(o && o.dek && o.salt && o.email); } catch (e) { return false; } },
     conflicts: function () { try { return JSON.parse(jget(LS_CONF) || '[]'); } catch (e) { return []; } },
     clearConflicts: function () { jdel(LS_CONF); },
